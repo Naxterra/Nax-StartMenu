@@ -26,6 +26,12 @@ internal readonly record struct TriggerEvent(TriggerSource Source, Point? Point,
 /// swallows the physical Win-up and sends a harmless unassigned key (0xE8) followed by its own Win-up, so Windows sees
 /// a Win chord. Win shortcuts such as Win+E keep working because Win-down and the other keys pass through untouched.
 /// Low-level hooks are not called while an elevated window has the focus (UIPI); then Windows' own Start opens.
+/// <para>
+/// Windows silently removes a low-level hook whose callback misses the system timeout once (for example while the
+/// process is paused by a garbage collection on a busy machine); nothing reports it. A watchdog therefore compares the
+/// time of the last user input (GetLastInputInfo) with the last hook call and reinstalls the hooks when input has
+/// been passing them by.
+/// </para>
 /// </remarks>
 internal sealed class StartTrigger : IDisposable
 {
@@ -39,6 +45,13 @@ internal sealed class StartTrigger : IDisposable
     private uint _threadId;
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
+
+    private const uint WmReinstallHooks = 0x8001; // WM_APP + 1
+    private const int MissedInputMs = 1500;
+    private readonly Timer _watchdog;
+    private int _lastHookTick = Environment.TickCount;
+    private int _lastReinstallTick;
+    private int _reinstallsWithoutCall;
 
     private bool _winDown;
     private bool _winChord;
@@ -59,7 +72,17 @@ internal sealed class StartTrigger : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = "Nax-StartMenu hooks", Priority = ThreadPriority.Highest };
         _thread.Start();
         _started.Wait();
+        _watchdog = new Timer(_ => CheckHooks(), null, 2000, 1000);
+#if DEBUG
+        // NAXSTART_TEST_DROP_HOOKS=1: drop the hooks after 4 s to test that the watchdog brings them back.
+        if (Environment.GetEnvironmentVariable("NAXSTART_TEST_DROP_HOOKS") == "1")
+            _ = Task.Delay(4000).ContinueWith(_ => PostThreadMessage(_threadId, WmDropHooksForTest, IntPtr.Zero, IntPtr.Zero));
+#endif
     }
+
+#if DEBUG
+    private const uint WmDropHooksForTest = 0x8002;
+#endif
 
     /// <summary>Raised on the hook thread. Handlers must return quickly (post to the UI thread).</summary>
     public event Action<TriggerEvent>? Triggered;
@@ -81,24 +104,73 @@ internal sealed class StartTrigger : IDisposable
     private void Run()
     {
         _threadId = GetCurrentThreadId();
+        InstallHooks();
+        _started.Set();
+
+        // Low-level hooks only need the loop to run; the only message is the watchdog's reinstall request.
+        while (GetMessage(out Msg message, IntPtr.Zero, 0, 0) > 0)
+        {
+            if (message.Message == WmReinstallHooks)
+            {
+                RemoveHooks();
+                InstallHooks();
+            }
+#if DEBUG
+            else if (message.Message == WmDropHooksForTest)
+            {
+                RemoveHooks(); // what Windows does to a hook that timed out
+                Log.Write("Test: hooks dropped");
+            }
+#endif
+        }
+        RemoveHooks();
+    }
+
+    private void InstallHooks()
+    {
         IntPtr module = GetModuleHandle(null);
         _keyboardHook = SetWindowsHookEx(WhKeyboardLl, _keyboardProc, module, 0);
         _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseProc, module, 0);
+        _winDown = _winChord = _swallowLeftUp = _swallowEscapeUp = false;
         if (!IsInstalled) Log.Write($"Hook install failed: keyboard={_keyboardHook}, mouse={_mouseHook}, error={Marshal.GetLastWin32Error()}");
-        _started.Set();
+    }
 
-        while (GetMessage(out Msg message, IntPtr.Zero, 0, 0) > 0)
-        {
-            // Low-level hooks only need the loop to run; there are no windows on this thread.
-        }
-
+    private void RemoveHooks()
+    {
+        // Unhooking a hook that Windows already removed just fails; that is fine.
         if (_keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(_keyboardHook);
         if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
         _keyboardHook = _mouseHook = IntPtr.Zero;
     }
 
+    /// <summary>Runs every second on a pool thread: has user input arrived that the hooks never saw?</summary>
+    private void CheckHooks()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref info)) return;
+        int now = Environment.TickCount;
+        int lastInput = (int)info.Time;
+        int lastHook = Volatile.Read(ref _lastHookTick);
+        if (lastInput - lastHook < MissedInputMs || now - lastInput > 10_000) return;
+
+        // Back off when reinstalling does not help (e.g. input on the secure desktop, which no hook sees).
+        int wait = Math.Min(2000 << Math.Min(_reinstallsWithoutCall, 5), 60_000);
+        if (now - _lastReinstallTick < wait) return;
+        _lastReinstallTick = now;
+        _reinstallsWithoutCall++;
+        Log.Write($"Hooks missed input for {lastInput - lastHook} ms; reinstalling (attempt {_reinstallsWithoutCall})");
+        PostThreadMessage(_threadId, WmReinstallHooks, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void NoteHookCall()
+    {
+        Volatile.Write(ref _lastHookTick, Environment.TickCount);
+        _reinstallsWithoutCall = 0;
+    }
+
     private unsafe IntPtr KeyboardProc(int code, IntPtr wParam, IntPtr lParam)
     {
+        NoteHookCall();
         if (code < 0) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
         var data = (KbdLlHookStruct*)lParam;
         if (data->ExtraInfo == Marker) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
@@ -153,6 +225,7 @@ internal sealed class StartTrigger : IDisposable
 
     private unsafe IntPtr MouseProc(int code, IntPtr wParam, IntPtr lParam)
     {
+        NoteHookCall();
         if (code < 0) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
         int message = (int)wParam;
         switch (message)
@@ -238,5 +311,6 @@ internal sealed class StartTrigger : IDisposable
         _thread.Join(2000);
         _started.Dispose();
         _startButtons.Dispose();
+        _watchdog.Dispose();
     }
 }

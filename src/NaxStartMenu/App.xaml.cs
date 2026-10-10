@@ -27,6 +27,9 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Long blocking garbage collections pause the hook thread too, and a hook that misses the system timeout is
+        // removed by Windows; avoid blocking full collections where possible.
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
         _window = new MenuWindow();
         _window.ExitRequested += Shutdown;
