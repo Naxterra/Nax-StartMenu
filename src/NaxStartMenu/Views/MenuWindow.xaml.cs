@@ -1,0 +1,664 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Core.Layout;
+using NaxStartMenu.Services;
+using Windows.Graphics;
+using Windows.System;
+using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority;
+using WinRT.Interop;
+using static NaxStartMenu.Services.NativeMethods;
+
+namespace NaxStartMenu.Views;
+
+/// <summary>
+/// The Start menu. Created once at startup and only hidden and shown afterwards, so opening it is a window move plus a
+/// show, with no loading and no animation.
+/// </summary>
+public sealed partial class MenuWindow : Window
+{
+    private const double MenuHeightDip = 740;
+    private const double ListWidthDip = 48 + 300;
+    private const double GroupsChromeDip = 8 + 20 + 14; // margins plus room for the scrollbar
+    private const int IconBasePixels = 48;
+    private static readonly TimeSpan s_catalogMaxAge = TimeSpan.FromSeconds(30);
+
+    private readonly IntPtr _hwnd;
+    private readonly ShellWorker _shell = new();
+    private readonly LayoutStore _store = LayoutStore.Default;
+    private readonly Dictionary<string, AppItem> _items = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
+    private readonly int _iconPixels;
+
+    private StartLayout _layout;
+    private List<AppEntry> _sortedApps = [];
+    private List<object> _allRows = [];
+    private DateTime _catalogLoadedAt = DateTime.MinValue;
+    private bool _catalogLoading;
+    private bool _visible;
+    private TriggerEvent? _lastTrigger;
+    private long _lastHiddenAt;
+
+    public MenuWindow()
+    {
+        InitializeComponent();
+        _hwnd = WindowNative.GetWindowHandle(this);
+        _iconPixels = (int)Math.Round(IconBasePixels * GetDpiForWindow(_hwnd) / 96.0);
+        ConfigureWindow();
+
+        _layout = LoadLayout();
+        SearchBox.PlaceholderText = Loc.SearchPlaceholder;
+        NoResultsText.Text = Loc.NoResults;
+        BuildRail();
+        WireInput();
+        RenderGroups();
+
+        RefreshCatalog();
+        Prewarm();
+    }
+
+    /// <summary>Raised when the user picks "Exit" in the menu.</summary>
+    public event Action? ExitRequested;
+
+    /// <summary>The menu's screen rectangle while open, null when hidden.</summary>
+    internal event Action<Rect?>? BoundsChanged;
+
+    private void ConfigureWindow()
+    {
+        var presenter = OverlappedPresenter.Create();
+        presenter.IsResizable = false;
+        presenter.IsMaximizable = false;
+        presenter.IsMinimizable = false;
+        presenter.IsAlwaysOnTop = true;
+        presenter.SetBorderAndTitleBar(true, false);
+        AppWindow.SetPresenter(presenter);
+        AppWindow.IsShownInSwitchers = false;
+        AppWindow.Closing += (_, e) =>
+        {
+            e.Cancel = true; // Alt+F4 only hides the menu
+            HideMenu();
+        };
+
+        nint exStyle = GetWindowLongPtr(_hwnd, GwlExStyle);
+        SetWindowLongPtr(_hwnd, GwlExStyle, (exStyle | WsExToolWindow) & ~WsExAppWindow);
+        int on = 1;
+        DwmSetWindowAttribute(_hwnd, DwmwaTransitionsForceDisabled, ref on, sizeof(int));
+        int round = DwmwcpRound;
+        DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
+
+        SystemBackdrop = new DesktopAcrylicBackdrop();
+        Activated += OnActivated;
+    }
+
+    /// <summary>Shows the window once off-screen without activating it, so XAML has rendered before the first real open.</summary>
+    private void Prewarm()
+    {
+        AppWindow.MoveAndResize(new RectInt32(-32000, -32000, 1000, 700));
+        AppWindow.Show(false);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (!_visible) AppWindow.Hide();
+        });
+    }
+
+    // ---------------------------------------------------------------- show / hide
+
+    internal void Toggle(TriggerEvent trigger)
+    {
+        if (_visible)
+        {
+            HideMenu();
+            return;
+        }
+        // The Win key that hid the menu via deactivation must not reopen it right away.
+        if (trigger.Source != TriggerSource.StartButton && Stopwatch.GetElapsedTime(_lastHiddenAt) < TimeSpan.FromMilliseconds(150)) return;
+        ShowMenu(trigger);
+    }
+
+    private void ShowMenu(TriggerEvent trigger)
+    {
+        PositionFor(trigger);
+        _lastTrigger = trigger;
+        _visible = true;
+        AppWindow.Show(true);
+        bool focused = ForceForeground();
+        SearchBox.Focus(FocusState.Programmatic);
+        if (GetWindowRect(_hwnd, out Rect bounds)) BoundsChanged?.Invoke(bounds);
+        if (!focused) Log.Write($"Open via {trigger.Source}: could not take the foreground");
+
+        TimeSpan toShown = Stopwatch.GetElapsedTime(trigger.Timestamp);
+        EventHandler<object>? firstFrame = null;
+        firstFrame = (_, _) =>
+        {
+            CompositionTarget.Rendering -= firstFrame;
+            Log.Write($"Open via {trigger.Source}: shown after {toShown.TotalMilliseconds:F1} ms, first frame after {Stopwatch.GetElapsedTime(trigger.Timestamp).TotalMilliseconds:F1} ms");
+        };
+        CompositionTarget.Rendering += firstFrame;
+
+        if (DateTime.UtcNow - _catalogLoadedAt > s_catalogMaxAge) RefreshCatalog();
+    }
+
+    private void HideMenu()
+    {
+        if (!_visible) return;
+        _visible = false;
+        _lastHiddenAt = Stopwatch.GetTimestamp();
+        BoundsChanged?.Invoke(null);
+        CommitRename();
+        CancelDrag();
+        AppWindow.Hide();
+        SearchBox.Text = "";
+        if (_allRows.Count > 0) AppList.ScrollIntoView(_allRows[0]);
+        GroupScroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated && _visible) HideMenu();
+    }
+
+    /// <summary>A click outside the menu (seen by the mouse hook) closes it, even if Windows never gave it the focus.</summary>
+    internal void OnOutsideClick(Point point)
+    {
+        if (!_visible) return;
+        // Context menus are separate popup windows of this process and may reach past the menu's edge.
+        IntPtr hit = WindowFromPoint(point);
+        if (hit != IntPtr.Zero && GetWindowThreadProcessId(hit, out uint processId) != 0 && processId == Environment.ProcessId)
+        {
+            var className = new System.Text.StringBuilder(256);
+            GetClassName(hit, className, className.Capacity);
+            GetWindowRect(hit, out Rect r);
+            Log.Write($"Outside click at {point.X},{point.Y} kept open: own window {hit} '{className}' {r.Left},{r.Top},{r.Right},{r.Bottom}, menu {_hwnd}");
+            return;
+        }
+        HideMenu();
+    }
+
+    /// <summary>
+    /// Windows only lets a process take the foreground if it produced the last input. The hook swallowed that input, so
+    /// an empty mouse event is sent first (PowerToys Run does the same); an Alt tap is the fallback. No thread input is
+    /// attached, so a hung foreground app cannot block this window.
+    /// </summary>
+    private bool ForceForeground()
+    {
+        int size = System.Runtime.InteropServices.Marshal.SizeOf<Input>();
+        SendInput(1, [new Input { Type = InputMouse }], size);
+        SetForegroundWindow(_hwnd);
+        if (GetForegroundWindow() == _hwnd) return true;
+
+        SendInput(1, [new Input { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = VkMenu, ExtraInfo = StartTrigger.Marker } }], size);
+        SetForegroundWindow(_hwnd);
+        SendInput(1, [new Input { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = VkMenu, Flags = KeyEventFKeyUp, ExtraInfo = StartTrigger.Marker } }], size);
+        return GetForegroundWindow() == _hwnd;
+    }
+
+    private void PositionFor(TriggerEvent trigger)
+    {
+        IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
+        IntPtr monitor = trigger.Point is { } point
+            ? MonitorFromPoint(point, MonitorDefaultToNearest)
+            : MonitorFromWindow(taskbar, MonitorDefaultToPrimary);
+        var info = new MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<MonitorInfo>() };
+        GetMonitorInfo(monitor, ref info);
+        double scale = GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1.0;
+
+        Rect work = info.Work;
+        int margin = (int)Math.Round(12 * scale);
+        int width = (int)Math.Round(MenuWidthDip() * scale);
+        int height = (int)Math.Round(Math.Min(Math.Max(MenuHeightDip, GroupsHeightDip()) * scale, work.Height - 2 * margin));
+        width = Math.Min(width, work.Width - 2 * margin);
+
+        int x = SystemActions.IsTaskbarCentered() ? work.Left + (work.Width - width) / 2 : work.Left + margin;
+        bool taskbarAtTop = work.Top > info.Monitor.Top;
+        int y = taskbarAtTop ? work.Top + margin : work.Bottom - height - margin;
+        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+    }
+
+    /// <summary>Height the tallest group column needs, so the pinned area normally fits without scrolling.</summary>
+    private double GroupsHeightDip()
+    {
+        const double header = 30 + 6, groupSpacing = 18, margins = 10 + 12 + 4;
+        double tallest = 0;
+        foreach (LayoutColumn column in _layout.Columns)
+        {
+            double height = 0;
+            foreach (TileGroup group in column.Groups)
+            {
+                int rows = Math.Max(1, (group.Tiles.Count + TilesPerRow - 1) / TilesPerRow);
+                height += header + rows * TileSize + (rows - 1) * TileGap;
+            }
+            height += Math.Max(0, column.Groups.Count - 1) * groupSpacing;
+            tallest = Math.Max(tallest, height);
+        }
+        return tallest + margins;
+    }
+
+    private double MenuWidthDip()
+    {
+        int columns = Math.Max(1, _layout.Columns.Count);
+        return ListWidthDip + GroupsChromeDip + columns * GroupWidth + (columns - 1) * ColumnsHost.ColumnSpacing;
+    }
+
+    internal void Shutdown()
+    {
+        _visible = false;
+        _shell.Dispose();
+        Activated -= OnActivated;
+        Close();
+    }
+
+    // ---------------------------------------------------------------- layout persistence
+
+    private StartLayout LoadLayout()
+    {
+        StartLayout? layout = _store.Load();
+        if (layout is not null)
+        {
+            Log.Write("Loaded layout: " + Describe(layout));
+            return layout;
+        }
+        layout = Start11Import.FromRegistry() ?? StartLayout.CreateEmpty(Loc.NewGroup);
+        Log.Write($"Created layout with {layout.AllGroups.Count()} groups (Start11 import: {Start11Import.IsAvailable()})");
+        _store.Save(layout);
+        return layout;
+    }
+
+    private void SaveLayout()
+    {
+        try
+        {
+            _store.Save(_layout);
+            Log.Write("Saved layout: " + Describe(_layout));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Saving the layout failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>"Office(3), Medien(6) | Internet(5)": enough to trace lost or moved groups in the log.</summary>
+    private static string Describe(StartLayout layout) =>
+        string.Join(" | ", layout.Columns.Select(column => string.Join(", ", column.Groups.Select(group => $"{group.Name}({group.Tiles.Count})"))));
+
+    // ---------------------------------------------------------------- app catalog and icons
+
+    private void RefreshCatalog()
+    {
+        if (_catalogLoading) return;
+        _catalogLoading = true;
+        _shell.Post(() =>
+        {
+            List<AppEntry> apps;
+            try
+            {
+                apps = AppCatalog.Enumerate();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Reading the app list failed: " + ex);
+                apps = [];
+            }
+            DispatcherQueue.TryEnqueue(() => ApplyCatalog(apps));
+        }, urgent: true);
+    }
+
+    private void ApplyCatalog(List<AppEntry> apps)
+    {
+        _catalogLoading = false;
+        if (apps.Count == 0) return;
+        _catalogLoadedAt = DateTime.UtcNow;
+        List<AppEntry> sorted = AppSorting.Sort(apps, _culture);
+        if (sorted.SequenceEqual(_sortedApps)) return;
+        _sortedApps = sorted;
+
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (AppEntry app in sorted)
+        {
+            present.Add(app.Id);
+            AppItem item = GetItem(app.Id);
+            item.Name = app.Name;
+            item.IsMissing = false;
+        }
+        foreach (AppItem item in _items.Values)
+        {
+            if (!present.Contains(item.Id)) item.IsMissing = true;
+        }
+
+        _allRows = [];
+        string? header = null;
+        foreach (AppEntry app in sorted)
+        {
+            string letter = AppSorting.HeaderOf(app.Name);
+            if (letter != header)
+            {
+                header = letter;
+                _allRows.Add(new HeaderItem(letter));
+            }
+            _allRows.Add(_items[app.Id]);
+        }
+        ApplySearch();
+        if (_drag is null) RenderGroups(); // names update through bindings; a drag must keep its elements
+
+        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
+        foreach (AppEntry app in sorted) RequestIcon(_items[app.Id], urgent: false);
+    }
+
+    private AppItem GetItem(string id)
+    {
+        if (!_items.TryGetValue(id, out AppItem? item))
+        {
+            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0 };
+            _items[id] = item;
+            if (_sortedApps.Count > 0) RequestIcon(item, urgent: true);
+        }
+        return item;
+    }
+
+    private void RequestIcon(AppItem item, bool urgent)
+    {
+        if (item.IconRequested) return;
+        item.IconRequested = true;
+        string id = item.Id;
+        _shell.Post(() =>
+        {
+            IconPixels? pixels = AppCatalog.GetIcon(id, _iconPixels);
+            if (pixels is null) return;
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => item.Icon = ToBitmap(pixels));
+        }, urgent);
+    }
+
+    private static WriteableBitmap ToBitmap(IconPixels pixels)
+    {
+        var bitmap = new WriteableBitmap(pixels.Width, pixels.Height);
+        using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels.Bgra);
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
+    // ---------------------------------------------------------------- app list and search
+
+    private void WireInput()
+    {
+        SearchBox.TextChanged += (_, _) => ApplySearch();
+        SearchBox.KeyDown += OnSearchKeyDown;
+        AppList.ItemClick += (_, e) =>
+        {
+            if (e.ClickedItem is AppItem item && !_suppressTap) Launch(item, asAdministrator: false);
+        };
+        AppList.ContainerContentChanging += (_, e) =>
+        {
+            bool header = e.Item is HeaderItem;
+            e.ItemContainer.IsHitTestVisible = !header;
+            e.ItemContainer.IsTabStop = !header;
+        };
+        AppList.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter && AppList.SelectedItem is AppItem item)
+            {
+                Launch(item, asAdministrator: IsCtrlShiftDown());
+                e.Handled = true;
+            }
+        };
+        AppList.RightTapped += OnAppListRightTapped;
+        WireDragInput();
+        Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
+        GroupScroll.RightTapped += OnGroupAreaRightTapped;
+    }
+
+    private void ApplySearch()
+    {
+        string query = SearchBox.Text.Trim();
+        if (query.Length == 0)
+        {
+            AppList.ItemsSource = _allRows;
+            NoResultsText.Visibility = Visibility.Collapsed;
+            return;
+        }
+        List<object> results = AppSorting.Search(_sortedApps, query).Select(app => (object)_items[app.Id]).ToList();
+        AppList.ItemsSource = results;
+        NoResultsText.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (results.Count > 0) AppList.SelectedIndex = 0;
+    }
+
+    private void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Enter:
+                AppItem? target = AppList.SelectedItem as AppItem
+                    ?? (SearchBox.Text.Trim().Length > 0 ? AppList.Items.OfType<AppItem>().FirstOrDefault() : null);
+                if (target is not null) Launch(target, asAdministrator: IsCtrlShiftDown());
+                e.Handled = true;
+                break;
+            case VirtualKey.Down:
+                int first = AppList.Items.ToList().FindIndex(row => row is AppItem);
+                if (first >= 0)
+                {
+                    AppList.SelectedIndex = Math.Max(first, AppList.SelectedIndex + (SearchBox.Text.Length > 0 ? 1 : 0));
+                    if (AppList.ContainerFromIndex(AppList.SelectedIndex) is ListViewItem container) container.Focus(FocusState.Keyboard);
+                    else AppList.Focus(FocusState.Keyboard);
+                }
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape || _renaming is not null) return;
+        if (_drag is not null)
+        {
+            CancelDrag();
+            e.Handled = true;
+            return;
+        }
+        if (SearchBox.Text.Length > 0)
+        {
+            SearchBox.Text = "";
+            SearchBox.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            HideMenu();
+        }
+        e.Handled = true;
+    }
+
+    private static bool IsCtrlShiftDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0 && (GetAsyncKeyState(VkShift) & 0x8000) != 0;
+
+    private void OnAppListRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not AppItem item) return;
+        MenuFlyout flyout = CreateAppFlyout(item, tileGroup: null, tileIndex: -1);
+        flyout.ShowAt((FrameworkElement)e.OriginalSource, new FlyoutShowOptions { Position = e.GetPosition((UIElement)e.OriginalSource) });
+        e.Handled = true;
+    }
+
+    private MenuFlyout CreateAppFlyout(AppItem item, TileGroup? tileGroup, int tileIndex)
+    {
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(MenuItem(Loc.Open, "", () => Launch(item, asAdministrator: false)));
+        bool desktopApp = AppLauncher.TryGetFilePath(item.Id) is not null;
+        if (desktopApp)
+        {
+            flyout.Items.Add(MenuItem(Loc.RunAsAdministrator, "", () => Launch(item, asAdministrator: true)));
+            flyout.Items.Add(MenuItem(Loc.OpenFileLocation, "", () =>
+            {
+                HideMenu();
+                AppLauncher.OpenFileLocation(item.Id, ex => Log.Write($"Open file location failed: {ex.Message}"));
+            }));
+        }
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        if (tileGroup is not null)
+        {
+            flyout.Items.Add(MenuItem(Loc.Unpin, "", () =>
+            {
+                _layout.RemoveTile(tileGroup.Id, tileIndex);
+                SaveLayout();
+                RenderGroups();
+            }));
+        }
+        else
+        {
+            var pinTo = new MenuFlyoutSubItem { Text = Loc.PinTo, Icon = new FontIcon { Glyph = "" } };
+            foreach (TileGroup group in _layout.AllGroups)
+            {
+                TileGroup target = group;
+                pinTo.Items.Add(MenuItem(string.IsNullOrWhiteSpace(group.Name) ? "…" : group.Name, null, () =>
+                {
+                    _layout.PlaceTile(item.Id, target.Id, target.Tiles.Count);
+                    SaveLayout();
+                    RenderGroups();
+                }));
+            }
+            pinTo.Items.Add(new MenuFlyoutSeparator());
+            pinTo.Items.Add(MenuItem(Loc.NewGroup, "", () =>
+            {
+                TileGroup created = _layout.AddGroup(ShortestColumn(), int.MaxValue, Loc.NewGroup);
+                created.Tiles.Add(item.Id);
+                SaveLayout();
+                RenderGroups();
+                StartRename(created.Id);
+            }));
+            flyout.Items.Add(pinTo);
+            if (_layout.IsPinned(item.Id))
+            {
+                flyout.Items.Add(MenuItem(Loc.Unpin, "", () =>
+                {
+                    _layout.Unpin(item.Id);
+                    SaveLayout();
+                    RenderGroups();
+                }));
+            }
+        }
+        return flyout;
+    }
+
+    private static MenuFlyoutItem MenuItem(string text, string? glyph, Action action)
+    {
+        var menuItem = new MenuFlyoutItem { Text = text };
+        if (glyph is not null) menuItem.Icon = new FontIcon { Glyph = glyph };
+        menuItem.Click += (_, _) => action();
+        return menuItem;
+    }
+
+    private void Launch(AppItem item, bool asAdministrator)
+    {
+        // Let the new process take the foreground even though this window hides in the same moment.
+        AllowSetForegroundWindow(AsfwAny);
+        AppLauncher.LaunchAsync(item.Id, asAdministrator, ex => Log.Write($"Launch of {item.Id} failed: {ex.Message}"));
+        HideMenu();
+    }
+
+    // ---------------------------------------------------------------- left rail
+
+    private void BuildRail()
+    {
+        Rail.Children.Add(RailButton(Loc.Account, "", () => Open("ms-settings:yourinfo")));
+        Rail.Children.Add(RailButton(Loc.Documents, "", () => Open("shell:Personal")));
+        Rail.Children.Add(RailButton(Loc.Downloads, "", () => Open("shell:Downloads")));
+        Rail.Children.Add(RailButton(Loc.Music, "", () => Open("shell:My Music")));
+        Rail.Children.Add(RailButton(Loc.Pictures, "", () => Open("shell:My Pictures")));
+        Rail.Children.Add(RailButton(Loc.Videos, "", () => Open("shell:My Video")));
+        Rail.Children.Add(RailButton(Loc.Explorer, "", () => Open("explorer.exe")));
+        Rail.Children.Add(RailButton(Loc.Settings, "", () => Open("ms-settings:")));
+
+        Button power = RailButton(Loc.Power, "", null);
+        var flyout = new MenuFlyout { Placement = FlyoutPlacementMode.RightEdgeAlignedBottom };
+        flyout.Items.Add(MenuItem(Loc.Lock, "", () => { HideMenu(); SystemActions.Lock(); }));
+        flyout.Items.Add(MenuItem(Loc.SignOut, "", () => { HideMenu(); SystemActions.SignOut(); }));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(MenuItem(Loc.Sleep, "", () => { HideMenu(); SystemActions.Sleep(); }));
+        flyout.Items.Add(MenuItem(Loc.ShutDown, "", () => { HideMenu(); SystemActions.ShutDown(); }));
+        flyout.Items.Add(MenuItem(Loc.Restart, "", () => { HideMenu(); SystemActions.Restart(); }));
+        power.Flyout = flyout;
+        Rail.Children.Add(power);
+
+        void Open(string target)
+        {
+            HideMenu();
+            AppLauncher.OpenShellTarget(target, onError: ex => Log.Write($"Opening {target} failed: {ex.Message}"));
+        }
+    }
+
+    private static Button RailButton(string name, string glyph, Action? action)
+    {
+        var button = new Button
+        {
+            Width = 40,
+            Height = 40,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Content = new FontIcon { Glyph = glyph, FontSize = 16 },
+        };
+        ToolTipService.SetToolTip(button, name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        if (action is not null) button.Click += (_, _) => action();
+        return button;
+    }
+
+    // ---------------------------------------------------------------- group area background menu
+
+    private void OnGroupAreaRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(MenuItem(Loc.NewGroup, "", () =>
+        {
+            TileGroup created = _layout.AddGroup(ShortestColumn(), int.MaxValue, Loc.NewGroup);
+            SaveLayout();
+            RenderGroups();
+            StartRename(created.Id);
+        }));
+        if (Start11Import.IsAvailable())
+        {
+            flyout.Items.Add(MenuItem(Loc.ImportStart11, "", () =>
+            {
+                if (Start11Import.FromRegistry() is not { } imported) return;
+                _layout = imported;
+                SaveLayout();
+                RenderGroups();
+                foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
+            }));
+        }
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        // The sign-in task can only be changed with administrator rights, i.e. from the elevated (installed) menu.
+        if (AppLauncher.IsElevated)
+        {
+            var autostart = new ToggleMenuFlyoutItem { Text = Loc.StartWithWindows, IsChecked = StartupTask.IsRegistered() };
+            autostart.Click += (_, _) =>
+            {
+                if (autostart.IsChecked) StartupTask.Register(Environment.ProcessPath!);
+                else StartupTask.Unregister();
+            };
+            flyout.Items.Add(autostart);
+        }
+        flyout.Items.Add(MenuItem(Loc.Exit, "", () => ExitRequested?.Invoke()));
+        flyout.ShowAt(GroupScroll, new FlyoutShowOptions { Position = e.GetPosition(GroupScroll) });
+        e.Handled = true;
+    }
+
+    private int ShortestColumn()
+    {
+        _layout.EnsureColumns();
+        int best = 0;
+        for (int c = 1; c < _layout.Columns.Count; c++)
+        {
+            if (ColumnWeight(c) < ColumnWeight(best)) best = c;
+        }
+        return best;
+
+        int ColumnWeight(int column) => _layout.Columns[column].Groups.Sum(group => 1 + Math.Max(1, (group.Tiles.Count + TilesPerRow - 1) / TilesPerRow) * 2);
+    }
+}

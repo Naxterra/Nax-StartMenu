@@ -1,0 +1,42 @@
+using System.Globalization;
+
+namespace NaxStartMenu.Services;
+
+/// <summary>UI text in German or English, following the Windows display language.</summary>
+internal static class Loc
+{
+    public static bool IsGerman { get; } = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
+
+    public static string SearchPlaceholder => IsGerman ? "Apps durchsuchen" : "Search apps";
+    public static string NoResults => IsGerman ? "Keine Apps gefunden" : "No apps found";
+    public static string Open => IsGerman ? "Öffnen" : "Open";
+    public static string RunAsAdministrator => IsGerman ? "Als Administrator ausführen" : "Run as administrator";
+    public static string OpenFileLocation => IsGerman ? "Dateispeicherort öffnen" : "Open file location";
+    public static string PinTo => IsGerman ? "An Start anheften" : "Pin to Start";
+    public static string Unpin => IsGerman ? "Von Start lösen" : "Unpin from Start";
+    public static string NewGroup => IsGerman ? "Neue Gruppe" : "New group";
+    public static string RenameGroup => IsGerman ? "Gruppe umbenennen" : "Rename group";
+    public static string SortGroup => IsGerman ? "Kacheln von A bis Z sortieren" : "Sort tiles A to Z";
+    public static string RemoveGroup => IsGerman ? "Gruppe entfernen" : "Remove group";
+    public static string ImportStart11 => IsGerman ? "Layout aus Start11 übernehmen (ersetzt das aktuelle)" : "Import layout from Start11 (replaces the current one)";
+    public static string StartWithWindows => IsGerman ? "Mit Windows starten" : "Start with Windows";
+    public static string Exit => IsGerman ? "Nax-StartMenu beenden" : "Exit Nax-StartMenu";
+    public static string DropForNewGroup => IsGerman ? "Hier ablegen für eine neue Gruppe" : "Drop here for a new group";
+    public static string EmptyGroup => IsGerman ? "Apps hierher ziehen" : "Drag apps here";
+    public static string MissingApp => IsGerman ? "Nicht gefunden" : "Not found";
+
+    public static string Account => IsGerman ? "Konto" : "Account";
+    public static string Documents => IsGerman ? "Dokumente" : "Documents";
+    public static string Downloads => "Downloads";
+    public static string Music => IsGerman ? "Musik" : "Music";
+    public static string Pictures => IsGerman ? "Bilder" : "Pictures";
+    public static string Videos => "Videos";
+    public static string Explorer => IsGerman ? "Explorer" : "File Explorer";
+    public static string Settings => IsGerman ? "Einstellungen" : "Settings";
+    public static string Power => IsGerman ? "Ein/Aus" : "Power";
+    public static string Lock => IsGerman ? "Sperren" : "Lock";
+    public static string SignOut => IsGerman ? "Abmelden" : "Sign out";
+    public static string Sleep => IsGerman ? "Energie sparen" : "Sleep";
+    public static string ShutDown => IsGerman ? "Herunterfahren" : "Shut down";
+    public static string Restart => IsGerman ? "Neu starten" : "Restart";
+}

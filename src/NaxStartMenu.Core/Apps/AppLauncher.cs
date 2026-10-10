@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using NaxStartMenu.Core.Native;
+
+namespace NaxStartMenu.Core.Apps;
+
+/// <summary>
+/// Starts apps the way Explorer does: ShellExecuteEx on the AppsFolder item's ID list. When this process is elevated,
+/// normal launches go through Explorer instead, so apps never inherit administrator rights by accident.
+/// </summary>
+public static class AppLauncher
+{
+    private const int SwShowNormal = 1;
+
+    public static bool IsElevated => Environment.IsPrivilegedProcess;
+
+    /// <summary>Launches on a fresh STA thread so the menu never waits for a slow shell handler.</summary>
+    public static void LaunchAsync(string appId, bool asAdministrator, Action<Exception>? onError = null)
+    {
+        RunOnSta(() => Launch(appId, asAdministrator), onError);
+    }
+
+    private static void RunOnSta(Action work, Action<Exception>? onError)
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                work();
+            }
+            catch (Exception ex)
+            {
+                onError?.Invoke(ex);
+            }
+        })
+        { IsBackground = true, Name = "Nax-StartMenu launch" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    public static void Launch(string appId, bool asAdministrator)
+    {
+        if (IsElevated && !asAdministrator)
+        {
+            UnelevatedLauncher.ShellExecute(AppCatalog.AppsFolderPath(appId));
+            return;
+        }
+        Marshal.ThrowExceptionForHR(ShellNative.SHCreateItemFromParsingName(AppCatalog.AppsFolderPath(appId), IntPtr.Zero, ShellNative.IidShellItem, out IShellItem item));
+        IntPtr idList = IntPtr.Zero;
+        try
+        {
+            Marshal.ThrowExceptionForHR(ShellNative.SHGetIDListFromObject(item, out idList));
+            var info = new ShellNative.ShellExecuteInfo
+            {
+                Size = Marshal.SizeOf<ShellNative.ShellExecuteInfo>(),
+                Mask = ShellNative.SeeMaskInvokeIdList | ShellNative.SeeMaskNoAsync,
+                IdList = idList,
+                Verb = asAdministrator ? "runas" : null,
+                Show = SwShowNormal,
+            };
+            if (!ShellNative.ShellExecuteEx(ref info))
+            {
+                int error = Marshal.GetLastWin32Error();
+                // 1223 = the user cancelled the UAC prompt.
+                if (error != 1223) throw new System.ComponentModel.Win32Exception(error);
+            }
+        }
+        finally
+        {
+            if (idList != IntPtr.Zero) ShellNative.CoTaskMemFree(idList);
+            Marshal.ReleaseComObject(item);
+        }
+    }
+
+    /// <summary>The executable behind a desktop app id, or null for packaged apps and unknown ids.</summary>
+    public static string? TryGetFilePath(string appId)
+    {
+        string path = appId;
+        if (appId.StartsWith('{'))
+        {
+            int end = appId.IndexOf('}');
+            if (end < 0 || !Guid.TryParse(appId[..(end + 1)], out Guid folderId)) return null;
+            if (ShellNative.SHGetKnownFolderPath(folderId, 0, IntPtr.Zero, out IntPtr native) != 0) return null;
+            string? folder = ShellNative.TakeString(native);
+            if (folder is null) return null;
+            path = folder + appId[(end + 1)..];
+        }
+        return Path.IsPathFullyQualified(path) && File.Exists(path) ? path : null;
+    }
+
+    public static bool CanRunAsAdministrator(string appId) => TryGetFilePath(appId) is not null;
+
+    public static void OpenFileLocation(string appId, Action<Exception>? onError = null)
+    {
+        string? path = TryGetFilePath(appId);
+        if (path is null) return;
+        OpenShellTarget("explorer.exe", $"/select,\"{path}\"", onError);
+    }
+
+    /// <summary>Opens a shell target such as "shell:Downloads" or "ms-settings:", unelevated.</summary>
+    public static void OpenShellTarget(string target, string? arguments = null, Action<Exception>? onError = null)
+    {
+        RunOnSta(() =>
+        {
+            if (IsElevated) UnelevatedLauncher.ShellExecute(target, arguments);
+            else Process.Start(new ProcessStartInfo(target, arguments ?? "") { UseShellExecute = true });
+        }, onError);
+    }
+}

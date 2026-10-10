@@ -1,0 +1,125 @@
+using System.Runtime.InteropServices;
+using NaxStartMenu.Core.Native;
+
+namespace NaxStartMenu.Core.Apps;
+
+/// <param name="Id">The AppsFolder parsing name: an AppUserModelID or a (known-folder) path. Start11 stores the same.</param>
+/// <param name="Name">The localized display name, as the Windows "All apps" list shows it.</param>
+public sealed record AppEntry(string Id, string Name);
+
+/// <summary>A 32-bit premultiplied BGRA image, top-down.</summary>
+public sealed record IconPixels(int Width, int Height, byte[] Bgra);
+
+/// <summary>
+/// Reads the shell's Applications folder (shell:AppsFolder), the same source as the Windows "All apps" list. Both
+/// desktop shortcuts and packaged apps appear there with one id format, so launching and pinning need no special cases.
+/// Call from an STA thread.
+/// </summary>
+public static class AppCatalog
+{
+    public static List<AppEntry> Enumerate()
+    {
+        var result = new List<AppEntry>();
+        Marshal.ThrowExceptionForHR(ShellNative.SHGetKnownFolderItem(ShellNative.FolderIdAppsFolder, 0, IntPtr.Zero, ShellNative.IidShellItem, out IShellItem folder));
+        try
+        {
+            Marshal.ThrowExceptionForHR(folder.BindToHandler(IntPtr.Zero, ShellNative.BindHandlerEnumItems, ShellNative.IidEnumShellItems, out IntPtr enumPointer));
+            var enumerator = (IEnumShellItems)Marshal.GetObjectForIUnknown(enumPointer);
+            Marshal.Release(enumPointer);
+            try
+            {
+                var batch = new IShellItem[1];
+                while (enumerator.Next(1, batch, out uint fetched) == 0 && fetched == 1)
+                {
+                    IShellItem item = batch[0];
+                    try
+                    {
+                        string? id = GetName(item, ShellNative.SigdnParentRelativeParsing);
+                        string? name = GetName(item, ShellNative.SigdnNormalDisplay);
+                        if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name)) result.Add(new AppEntry(id, name));
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(item);
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(enumerator);
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(folder);
+        }
+        return result;
+    }
+
+    /// <summary>The app's icon at <paramref name="pixelSize"/>, or null when the shell has none.</summary>
+    public static IconPixels? GetIcon(string appId, int pixelSize)
+    {
+        if (ShellNative.SHCreateItemFromParsingName(AppsFolderPath(appId), IntPtr.Zero, ShellNative.IidShellItem, out IShellItem item) != 0) return null;
+        IntPtr bitmap = IntPtr.Zero;
+        try
+        {
+            var factory = (IShellItemImageFactory)item;
+            if (factory.GetImage(new NativeSize(pixelSize, pixelSize), ShellNative.SiigbfIconOnly, out bitmap) != 0 || bitmap == IntPtr.Zero) return null;
+            return ReadBitmap(bitmap);
+        }
+        catch (InvalidCastException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) ShellNative.DeleteObject(bitmap);
+            Marshal.ReleaseComObject(item);
+        }
+    }
+
+    internal static string AppsFolderPath(string appId) => @"shell:AppsFolder\" + appId;
+
+    private static string? GetName(IShellItem item, uint form)
+    {
+        return item.GetDisplayName(form, out IntPtr name) == 0 ? ShellNative.TakeString(name) : null;
+    }
+
+    private static IconPixels? ReadBitmap(IntPtr bitmap)
+    {
+        if (ShellNative.GetObject(bitmap, Marshal.SizeOf<ShellNative.GdiBitmap>(), out ShellNative.GdiBitmap info) == 0) return null;
+        int width = info.Width, height = Math.Abs(info.Height);
+        if (width <= 0 || height <= 0) return null;
+
+        var header = new ShellNative.BitmapInfoHeader
+        {
+            Size = Marshal.SizeOf<ShellNative.BitmapInfoHeader>(),
+            Width = width,
+            Height = -height, // top-down
+            Planes = 1,
+            BitCount = 32,
+        };
+        byte[] pixels = new byte[width * height * 4];
+        IntPtr dc = ShellNative.GetDC(IntPtr.Zero);
+        try
+        {
+            if (ShellNative.GetDIBits(dc, bitmap, 0, (uint)height, pixels, ref header, 0) == 0) return null;
+        }
+        finally
+        {
+            ShellNative.ReleaseDC(IntPtr.Zero, dc);
+        }
+
+        // Icons without an alpha channel come back fully transparent; treat those as opaque.
+        bool anyAlpha = false;
+        for (int i = 3; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] != 0) { anyAlpha = true; break; }
+        }
+        if (!anyAlpha)
+        {
+            for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        }
+        return new IconPixels(width, height, pixels);
+    }
+}

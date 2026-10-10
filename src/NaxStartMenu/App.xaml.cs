@@ -1,0 +1,74 @@
+using System.Diagnostics;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using NaxStartMenu.Services;
+using NaxStartMenu.Views;
+
+namespace NaxStartMenu;
+
+public partial class App : Application
+{
+    private readonly bool _showOnStart;
+    private MenuWindow? _window;
+    private StartTrigger? _trigger;
+    private EventWaitHandle? _showEvent;
+    private EventWaitHandle? _exitEvent;
+
+    public App(bool showOnStart)
+    {
+        _showOnStart = showOnStart;
+        InitializeComponent();
+        UnhandledException += (_, e) =>
+        {
+            Log.Write("Unhandled: " + e.Exception);
+            e.Handled = true;
+        };
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
+        _window = new MenuWindow();
+        _window.ExitRequested += Shutdown;
+
+        _trigger = new StartTrigger();
+        _trigger.Triggered += trigger => dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.Toggle(trigger));
+        _trigger.OutsideClick += point => dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.OnOutsideClick(point));
+        _window.BoundsChanged += _trigger.SetMenuBounds;
+
+        _showEvent = Program.CreateSharedEvent(Program.ShowEventName);
+        _exitEvent = Program.CreateSharedEvent(Program.ExitEventName);
+        var listener = new Thread(() =>
+        {
+            WaitHandle[] handles = [_showEvent, _exitEvent];
+            while (true)
+            {
+                int which = WaitHandle.WaitAny(handles);
+                if (which == 0)
+                {
+                    long timestamp = Stopwatch.GetTimestamp();
+                    dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.Toggle(new TriggerEvent(TriggerSource.Command, null, timestamp)));
+                }
+                else
+                {
+                    dispatcher.TryEnqueue(Shutdown);
+                    return;
+                }
+            }
+        })
+        { IsBackground = true, Name = "Nax-StartMenu commands" };
+        listener.Start();
+
+        Log.Write($"Started {Environment.ProcessPath}, elevated: {Core.Apps.AppLauncher.IsElevated}, hooks installed: {_trigger.IsInstalled}");
+        if (Core.Apps.AppLauncher.IsElevated) StartupTask.RemoveLegacyRunEntry();
+        if (_showOnStart) _window.Toggle(new TriggerEvent(TriggerSource.Command, null, Stopwatch.GetTimestamp()));
+    }
+
+    private void Shutdown()
+    {
+        _trigger?.Dispose();
+        _trigger = null;
+        _window?.Shutdown();
+        Exit();
+    }
+}

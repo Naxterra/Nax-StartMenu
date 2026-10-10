@@ -1,0 +1,164 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.Win32.SafeHandles;
+using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Services;
+
+namespace NaxStartMenu;
+
+public static class Program
+{
+    private const string SingleInstanceMutexName = @"Local\Naxterra.NaxStartMenu.SingleInstance";
+    internal const string ShowEventName = @"Local\Naxterra.NaxStartMenu.Show";
+    internal const string ExitEventName = @"Local\Naxterra.NaxStartMenu.Exit";
+    internal const string ShowArgument = "--show";
+    internal const string ExitArgument = "--exit";
+    /// <summary>Runs this copy directly, even if it is the installed one and not elevated (for testing).</summary>
+    private const string NoElevateArgument = "--no-elevate";
+
+    // Authenticated users may signal, and the medium integrity label lets a normal (unelevated) process signal the
+    // events of the elevated instance, e.g. "Nax-StartMenu.exe --exit" from the installer or a shortcut.
+    private const string EventSecurity = "D:(A;;0x1F0003;;;AU)(A;;0x1F0003;;;SY)(A;;0x1F0003;;;BA)S:(ML;;NW;;;ME)";
+
+    private static Mutex? s_singleInstance;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        // Helper modes, run elevated by the installer.
+        if (args.Contains(StartupTask.RegisterArgument))
+        {
+            if (!AppLauncher.IsElevated) return 5;
+            return StartupTask.Register(Environment.ProcessPath!);
+        }
+        if (args.Contains(StartupTask.UnregisterArgument))
+        {
+            if (!AppLauncher.IsElevated) return 5;
+            return StartupTask.Unregister();
+        }
+
+        if (!TryAcquireSingleInstance())
+        {
+            // Already running: "--exit" stops it, anything else opens the menu there.
+            Signal(args.Contains(ExitArgument) ? ExitEventName : ShowEventName);
+            return 0;
+        }
+        if (args.Contains(ExitArgument)) return 0;
+
+        // A shortcut or Explorer started the installed copy without rights: hand over to the elevated task instead.
+        if (!AppLauncher.IsElevated && !args.Contains(NoElevateArgument) && IsInstalledCopy() && StartupTask.IsRegistered())
+        {
+            ReleaseSingleInstance();
+            if (StartupTask.Run()) return 0;
+            if (!TryAcquireSingleInstance()) return 0;
+        }
+
+        try
+        {
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            Application.Start(_ =>
+            {
+                var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
+                SynchronizationContext.SetSynchronizationContext(context);
+                new App(showOnStart: args.Contains(ShowArgument));
+            });
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Fatal: " + ex);
+            return 1;
+        }
+        finally
+        {
+            ReleaseSingleInstance();
+        }
+    }
+
+    private static bool TryAcquireSingleInstance()
+    {
+        try
+        {
+            s_singleInstance = new Mutex(initiallyOwned: false, SingleInstanceMutexName);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false; // the elevated instance owns it
+        }
+        try
+        {
+            if (s_singleInstance.WaitOne(0)) return true;
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
+        s_singleInstance.Dispose();
+        s_singleInstance = null;
+        return false;
+    }
+
+    private static void ReleaseSingleInstance()
+    {
+        if (s_singleInstance is null) return;
+        try
+        {
+            s_singleInstance.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+        }
+        s_singleInstance.Dispose();
+        s_singleInstance = null;
+    }
+
+    private static bool IsInstalledCopy()
+    {
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        return Environment.ProcessPath?.StartsWith(programFiles + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private static void Signal(string name)
+    {
+        if (EventWaitHandle.TryOpenExisting(name, out EventWaitHandle? handle))
+        {
+            using (handle) handle.Set();
+        }
+    }
+
+    /// <summary>An auto-reset event that normal processes may signal even when this process is elevated.</summary>
+    internal static EventWaitHandle CreateSharedEvent(string name)
+    {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(EventSecurity, 1, out IntPtr descriptor, IntPtr.Zero))
+            return new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        try
+        {
+            var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), SecurityDescriptor = descriptor };
+            IntPtr handle = CreateEvent(ref attributes, false, false, name);
+            if (handle == IntPtr.Zero) return new EventWaitHandle(false, EventResetMode.AutoReset, name);
+            return new EventWaitHandle(false, EventResetMode.AutoReset) { SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true) };
+        }
+        finally
+        {
+            LocalFree(descriptor);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr SecurityDescriptor;
+        public bool InheritHandle;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision, out IntPtr descriptor, IntPtr size);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateEvent(ref SecurityAttributes attributes, bool manualReset, bool initialState, string name);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+}
