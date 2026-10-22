@@ -22,13 +22,9 @@ if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -
 & dotnet publish $project -c Release -r win-x64 -p:Platform=x64 --self-contained false -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
-if ([string]::IsNullOrWhiteSpace($IsccPath)) {
-    $IsccPath = @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe"),
-        "C:\Program Files\Inno Setup 7\ISCC.exe"
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-}
-if ([string]::IsNullOrWhiteSpace($IsccPath)) { throw "Inno Setup 7 compiler (ISCC.exe) not found. Install it with: winget install JRSoftware.InnoSetup.7" }
+# The machine-wide Inno Setup 7 (winget per-user install) is the only one used, unless -IsccPath names another.
+if ([string]::IsNullOrWhiteSpace($IsccPath)) { $IsccPath = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe" }
+if (-not (Test-Path -LiteralPath $IsccPath)) { throw "Inno Setup 7 compiler not found at $IsccPath. Install it with: winget install JRSoftware.InnoSetup.7" }
 
 $installerBaseName = "NaxStartMenu-v$version-setup-win-x64"
 & $IsccPath /Qp "/DAppVersion=$version" "/DNumericVersion=$numericVersion" "/DSourceDir=$publishDir" "/DOutputDir=$artifacts" "/DInstallerBaseName=$installerBaseName" "/DIconPath=$iconPath" $installerScript

@@ -8,14 +8,14 @@ A fast Start menu for Windows 11, built as a replacement for Start11. It keeps S
 
 ## How it works
 
-- Low-level keyboard and mouse hooks take over the Windows key, Ctrl+Esc and clicks on the taskbar Start button. The Start button position comes from UI Automation. Nothing is injected into Explorer.
-- The menu runs **elevated**, like Start11, because Windows does not call the hooks of a normal process while an elevated window has the focus. A scheduled task (`Nax-StartMenu`, at sign-in, highest privileges) starts it without a UAC prompt; only installing needs administrator rights once.
+- Low-level keyboard and mouse hooks take over the Windows key, Ctrl+Esc and clicks on the taskbar Start button. The Start button position comes from UI Automation. Nothing is injected into Explorer. If Windows silently removes the hooks, a watchdog reinstalls them, and the Windows key state is checked against the real key state, so a release the hooks never saw (for example on the lock screen) cannot leave it stuck.
+- The menu runs **elevated**, like Start11, because Windows does not call the hooks of a normal process while an elevated window has the focus. A scheduled task (`Nax-StartMenu`, at sign-in, highest privileges) starts it without a UAC prompt. Only installing needs administrator rights, once.
 - Apps started from the menu run with **normal rights**: the elevated menu hands each launch to Explorer. "Als Administrator ausführen" still starts an app elevated.
 - WinUI's own drag and drop does not work in an elevated process, so the menu implements dragging with pointer capture.
 
 ## Build and install
 
-Requirements: .NET 11 SDK, Inno Setup (6 or 7).
+Building needs the installed .NET SDK (`global.json` rolls forward to the newest one) and Inno Setup 7 at `%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe` (`winget install JRSoftware.InnoSetup.7`).
 
 ```
 pwsh -NoProfile -File scripts\build-installer.ps1
@@ -23,7 +23,7 @@ pwsh -NoProfile -File scripts\build-installer.ps1
 
 This publishes `artifacts\NaxStartMenu-v<version>-win-x64` and builds `artifacts\NaxStartMenu-v<version>-setup-win-x64.exe`. The installer puts the app in `C:\Program Files\Nax-StartMenu` (normal processes must not be able to replace an exe that a task runs elevated), registers the sign-in task and starts the menu.
 
-Tests: `dotnet run --project tests\NaxStartMenu.Core.Tests` (layout logic, Start11 import, sorting and search). `-- --live` additionally checks this PC's app list, Start11 ids, icons and the Explorer launch path.
+The tests run with `dotnet run --project tests\NaxStartMenu.Core.Tests` and cover the layout logic, the Start11 import, sorting, search and the Windows key logic. With `-- --live` they also check this PC's app list, the Start11 ids, icons and the Explorer launch path. `tools\ui-harness.ps1` has helpers for driving an unelevated dev build with injected input.
 
 Command line: `Nax-StartMenu.exe --show` toggles the menu, `--exit` stops the running instance.
 

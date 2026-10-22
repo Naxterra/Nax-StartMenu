@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using NaxStartMenu.Core.Input;
 using static NaxStartMenu.Services.NativeMethods;
 
 namespace NaxStartMenu.Services;
@@ -53,8 +54,7 @@ internal sealed class StartTrigger : IDisposable
     private int _lastReinstallTick;
     private int _reinstallsWithoutCall;
 
-    private bool _winDown;
-    private bool _winChord;
+    private readonly WinKeyState _win = new();
     private bool _swallowLeftUp;
     private bool _swallowEscapeUp;
 
@@ -131,7 +131,8 @@ internal sealed class StartTrigger : IDisposable
         IntPtr module = GetModuleHandle(null);
         _keyboardHook = SetWindowsHookEx(WhKeyboardLl, _keyboardProc, module, 0);
         _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseProc, module, 0);
-        _winDown = _winChord = _swallowLeftUp = _swallowEscapeUp = false;
+        _win.Reset();
+        _swallowLeftUp = _swallowEscapeUp = false;
         if (!IsInstalled) Log.Write($"Hook install failed: keyboard={_keyboardHook}, mouse={_mouseHook}, error={Marshal.GetLastWin32Error()}");
     }
 
@@ -184,16 +185,11 @@ internal sealed class StartTrigger : IDisposable
         {
             if (down)
             {
-                if (!_winDown)
-                {
-                    _winDown = true;
-                    _winChord = false;
-                }
+                _win.OnWinDown(Environment.TickCount);
             }
             else if (up)
             {
-                bool alone = _winDown && !_winChord;
-                _winDown = false;
+                bool alone = _win.OnWinUp();
                 if (alone && Enabled)
                 {
                     SendMaskedWinUp((ushort)vk);
@@ -204,11 +200,12 @@ internal sealed class StartTrigger : IDisposable
             return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
         }
 
-        if (down && _winDown) _winChord = true;
+        bool winHeld = down ? _win.OnOtherInput(IsWinPhysicallyDown()) : _win.IsHeld(IsWinPhysicallyDown());
 
         if (vk == VkEscape)
         {
-            if (down && Enabled && IsPressed(VkControl) && !IsPressed(VkMenu) && !IsPressed(VkShift) && !_winDown)
+            if (down) _swallowEscapeUp = false; // a new press: an older swallowed release can no longer come
+            if (down && Enabled && IsPressed(VkControl) && !IsPressed(VkMenu) && !IsPressed(VkShift) && !winHeld)
             {
                 _swallowEscapeUp = true;
                 Raise(TriggerSource.CtrlEscape, null);
@@ -232,10 +229,11 @@ internal sealed class StartTrigger : IDisposable
         {
             case WmLButtonDown:
             {
-                if (_winDown) _winChord = true;
+                _swallowLeftUp = false; // a new press: an older swallowed release can no longer come
+                bool winHeld = _win.OnOtherInput(IsWinPhysicallyDown());
                 var data = (MsLlHookStruct*)lParam;
                 bool onStart = IsOnStartButton(data->Pt);
-                if (Enabled && !_winDown && onStart)
+                if (Enabled && !winHeld && onStart)
                 {
                     _swallowLeftUp = true;
                     Raise(TriggerSource.StartButton, data->Pt);
@@ -249,7 +247,7 @@ internal sealed class StartTrigger : IDisposable
                 return 1;
             case WmRButtonDown or WmMButtonDown or WmXButtonDown:
             {
-                if (_winDown) _winChord = true;
+                _win.OnOtherInput(IsWinPhysicallyDown());
                 var data = (MsLlHookStruct*)lParam;
                 if (!IsOnStartButton(data->Pt)) CheckOutside(data->Pt);
                 break;
@@ -257,6 +255,8 @@ internal sealed class StartTrigger : IDisposable
         }
         return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
+
+    private static bool IsWinPhysicallyDown() => IsPressed(VkLWin) || IsPressed(VkRWin);
 
     private void CheckOutside(Point point)
     {

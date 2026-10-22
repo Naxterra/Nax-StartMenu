@@ -1,5 +1,6 @@
 using System.Globalization;
 using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Core.Input;
 using NaxStartMenu.Core.Layout;
 
 // Console test runner, like the other Nax projects: each test throws on failure; exit code = number of failures.
@@ -101,6 +102,40 @@ var tests = new List<(string Name, Action Body)>
         var apps = new[] { "zeta", "Alpha", "1Password", "beta", "Äpfel" }.Select(n => new AppEntry(n, n));
         string order = string.Join(",", AppSorting.Sort(apps, CultureInfo.GetCultureInfo("de-DE")).Select(a => a.Name));
         Assert(order == "1Password,Alpha,Äpfel,beta,zeta", order);
+    }),
+    ("Win alone opens, Win+key does not", () =>
+    {
+        var win = new WinKeyState();
+        win.OnWinDown(1000);
+        Assert(win.OnWinUp(), "Win alone");
+        win.OnWinDown(2000);
+        win.OnOtherInput(winPhysicallyDown: true); // Win+E
+        Assert(!win.OnWinUp(), "Win+E");
+        win.OnWinDown(3000);
+        Assert(win.OnWinUp(), "next Win alone after a shortcut");
+    }),
+    ("Held Win with key repeat still opens when released alone", () =>
+    {
+        var win = new WinKeyState();
+        for (int t = 0; t <= 3000; t += 33) win.OnWinDown(t);
+        Assert(win.OnWinUp(), "held then released");
+    }),
+    ("Release missed on the lock screen: the next Win press still opens", () =>
+    {
+        var win = new WinKeyState();
+        win.OnWinDown(1000);
+        win.OnOtherInput(winPhysicallyDown: true); // Win+L, then the release happens on the lock screen
+        win.OnWinDown(60_000); // after unlocking, a new press
+        Assert(win.OnWinUp(), "new press after a missed release");
+    }),
+    ("Release missed: a click checks the real key state and is no Win chord", () =>
+    {
+        var win = new WinKeyState();
+        win.OnWinDown(1000);
+        win.OnOtherInput(winPhysicallyDown: true);
+        Assert(!win.OnOtherInput(winPhysicallyDown: false), "the Start click after unlocking must not count as Win held");
+        win.OnWinDown(1500);
+        Assert(win.OnWinUp(), "and the state is clean again");
     }),
     ("Search ranks prefix, then word start, then contains", () =>
     {

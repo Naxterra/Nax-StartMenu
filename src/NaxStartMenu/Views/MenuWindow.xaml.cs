@@ -114,6 +114,14 @@ public sealed partial class MenuWindow : Window
 
     internal void Toggle(TriggerEvent trigger)
     {
+        // Trust the real window over the flag: if something hid or minimized the window behind the menu's back, a key
+        // press must open it, not "hide" an already hidden menu.
+        if (_visible && (!IsWindowVisible(_hwnd) || IsIconic(_hwnd)))
+        {
+            Log.Write($"Toggle via {trigger.Source}: the menu counted as open but its window was hidden; opening it");
+            _visible = false;
+            BoundsChanged?.Invoke(null);
+        }
         if (_visible)
         {
             HideMenu();
