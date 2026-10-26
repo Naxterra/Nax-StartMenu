@@ -323,6 +323,26 @@ internal static class RegressionTests
             Check(folders.GetValueOrDefault("compiler") == "Inno Setup 7", "The compiler must be matched to the Inno Setup 7 folder by its target.");
             Check(!folders.ContainsKey("tool"), "A name that two folders share without a matching target must stay a plain entry.");
         }));
+        tests.Add(("RegressionTests.cs", "uninstall_leaves_user_writable_data_folder_alone", "Removing the data never enters a fallback data folder that a normal user can change, so nothing in it is deleted.", () =>
+        {
+            string folder = Path.Combine(SecureDataFolder.FallbackRootPath, "S-1-5-21-test");
+            string file = Path.Combine(folder, "layout.json");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(file, "{}");
+            try
+            {
+                Check(!SecureDataFolder.RemoveData(includeShared: false), "Removing must report that the folder was left in place.");
+                Check(File.Exists(file), "A file in a user-writable data folder must not be deleted.");
+            }
+            finally
+            {
+                Directory.Delete(SecureDataFolder.FallbackRootPath, recursive: true);
+            }
+        }));
+        tests.Add(("RegressionTests.cs", "program_files_counts_as_trusted_despite_creator_owner_entry", "Program Files is accepted as administrator-only although it carries an inherit-only CREATOR OWNER entry, so the fallback data folder can be used there.", () =>
+        {
+            Check(SecureDataFolder.IsTrusted(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files must count as trusted.");
+        }));
         tests.Add(("RegressionTests.cs", "tile_color_follows_icon_and_gray_icons_stay_neutral", "A mostly green icon gets a green tile color, and a gray icon gets no color, so its tile keeps the neutral look.", () =>
         {
             TileColor? green = IconColors.Dominant(SolidIcon(0x1D, 0xB9, 0x54));

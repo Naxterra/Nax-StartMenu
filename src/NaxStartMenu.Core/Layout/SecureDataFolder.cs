@@ -24,29 +24,77 @@ public static class SecureDataFolder
 
     /// <summary>
     /// The fallback root inside the installed program folder. Normal users cannot create anything in Program Files, so
-    /// unlike %ProgramData% nobody can occupy this name in advance.
+    /// unlike %ProgramData% nobody can occupy this name in advance. Uninstalling always removes it with the program.
     /// </summary>
     public static string FallbackRootPath { get; } = Path.Combine(AppContext.BaseDirectory, "UserData");
 
+    private static string ProgramFolder => Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+
     /// <summary>
     /// Creates or checks the folder for the current user and returns its path. Needs administrator rights. Uses
-    /// %ProgramData%\NaxStartMenu, or the fallback in the program folder when that cannot be secured (for example because
-    /// another user created it first and keeps a file in it open). Once the fallback holds data, it stays in use.
+    /// %ProgramData%\NaxStartMenu whenever it can be secured, and the fallback in the program folder only when it cannot
+    /// (for example because another user created it first and keeps a file in it open).
     /// </summary>
-    public static string PrepareForCurrentUser()
+    /// <param name="earlierFolder">
+    /// The user's trusted fallback folder when %ProgramData% is used again after an earlier fallback, so its layout can be
+    /// taken over; otherwise null.
+    /// </param>
+    public static string PrepareForCurrentUser(out string? earlierFolder)
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         SecurityIdentifier user = identity.User ?? throw new InvalidOperationException("The current user has no security identifier.");
         string fallback = Path.Combine(FallbackRootPath, user.Value);
-        if (Directory.Exists(fallback) && IsTrusted(FallbackRootPath) && IsTrusted(fallback)) return fallback;
         try
         {
-            return PrepareUnder(RootPath, user);
+            string folder = PrepareUnder(RootPath, user);
+            earlierFolder = Directory.Exists(fallback) && IsTrusted(ProgramFolder) && IsTrusted(FallbackRootPath) && IsTrusted(fallback) ? fallback : null;
+            return folder;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!IsTrusted(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!)) throw;
+            // The program folder itself holds UserData, so it must be one that only administrators can change.
+            if (!IsTrusted(ProgramFolder)) throw;
+            earlierFolder = null;
             return PrepareUnder(FallbackRootPath, user);
+        }
+    }
+
+    /// <summary>
+    /// Removes the data folders for the uninstaller: always the fallback in the program folder, so the program folder
+    /// can go, and with <paramref name="includeShared"/> also %ProgramData%\NaxStartMenu. Returns false when something
+    /// was left in place.
+    /// </summary>
+    /// <remarks>
+    /// Only folders that only administrators can change are entered. A folder a normal user can write (one created in
+    /// advance by another user, or a folder that was moved aside as untrusted) is left alone: its content could be swapped
+    /// for a link to a system folder while it is deleted, and the elevated uninstaller would then delete files there.
+    /// </remarks>
+    public static bool RemoveData(bool includeShared)
+    {
+        bool complete = true;
+        if (Directory.Exists(FallbackRootPath) || IsDanglingLink(FallbackRootPath)) complete &= IsTrusted(ProgramFolder) && RemoveTrustedTree(FallbackRootPath);
+        if (includeShared && (Directory.Exists(RootPath) || IsDanglingLink(RootPath))) complete &= RemoveTrustedTree(RootPath);
+        return complete;
+    }
+
+    private static bool RemoveTrustedTree(string path)
+    {
+        try
+        {
+            if (!IsTrusted(path)) return false;
+            bool complete = true;
+            foreach (string child in Directory.EnumerateDirectories(path))
+            {
+                if (IsDanglingLink(child)) Directory.Delete(child); // removes the link itself, never its target
+                else complete &= RemoveTrustedTree(child);
+            }
+            foreach (string file in Directory.EnumerateFiles(path)) File.Delete(file); // removes the name, even of a link
+            if (complete) Directory.Delete(path);
+            return complete;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -73,6 +121,8 @@ public static class SecureDataFolder
             foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
             {
                 if (rule.AccessControlType != AccessControlType.Allow || rule.IdentityReference is not SecurityIdentifier sid) continue;
+                // An inherit-only entry (such as CREATOR OWNER in Program Files) grants nothing on this folder itself.
+                if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
                 if (IsAdministrative(sid)) continue;
                 if ((rule.FileSystemRights & WriteRights) != 0) return false;
             }

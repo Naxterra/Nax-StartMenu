@@ -27,6 +27,9 @@ internal static class Loc
     public static string StorageDisabledNotice => IsGerman
         ? "Änderungen werden nicht gespeichert, weil kein geschützter Datenordner angelegt werden konnte. Nach einem Neustart des Menüs wird es erneut versucht."
         : "Changes are not saved because no protected data folder could be created. The menu tries again after it restarts.";
+    public static string SaveFailedNotice => IsGerman
+        ? "Die letzte Änderung konnte nicht gespeichert werden. Sie geht verloren, wenn das Menü neu startet."
+        : "The last change could not be saved. It will be lost when the menu restarts.";
     public static string LayoutLockedNotice => IsGerman
         ? "Die gespeicherte Anordnung ist gerade von einem anderen Programm gesperrt. Änderungen werden nicht gespeichert, bis sie wieder gelesen werden kann."
         : "The saved layout is locked by another program right now. Changes are not saved until it can be read again.";

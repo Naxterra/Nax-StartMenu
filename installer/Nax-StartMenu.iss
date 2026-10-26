@@ -95,17 +95,24 @@ begin
 end;
 
 // The elevated menu keeps layouts and logs in an Administrators-only folder that users cannot remove themselves, so
-// uninstall offers to delete it. A silent uninstall keeps the data. The user's own %LOCALAPPDATA% copy is not touched.
+// uninstall offers to delete it, and a silent uninstall keeps it. The fallback folder inside the program folder always
+// goes, so the program folder never stays behind. The app removes the folders itself, before its files are deleted,
+// because it enters only folders that no normal user can change: DelTree would also walk a folder that another user owns
+// and could follow a link planted there. The user's own %LOCALAPPDATA% copy is not touched.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Parameters: String;
+  ResultCode: Integer;
 begin
-  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
+  if CurUninstallStep = usUninstall then
   begin
-    if MsgBox(CustomMessage('DeleteUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-    begin
-      DelTree(ExpandConstant('{commonappdata}\NaxStartMenu'), True, True, True);
-      DelTree(ExpandConstant('{app}\UserData'), True, True, True);
-      RemoveDir(ExpandConstant('{app}'));
-    end;
+    Parameters := '--remove-data --keep-layouts';
+    if not UninstallSilent then
+      if MsgBox(CustomMessage('DeleteUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        Parameters := '--remove-data';
+    // Stop the running menu first, so it cannot write into a folder while that is removed.
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;
 

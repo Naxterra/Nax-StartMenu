@@ -109,7 +109,7 @@
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <!-- Shown when changes cannot be saved, so a silent failure never goes unnoticed. -->
+                <!-- Shown while changes cannot be saved: no protected data folder, a locked layout file or a failed save. -->
                 <TextBlock
                     x:Name="StorageNotice"
                     Margin="8,12,20,0"

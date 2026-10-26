@@ -43,6 +43,7 @@ public sealed partial class MenuWindow : Window
     private StartLayout _layout;
     private bool _layoutUnavailable;
     private bool _unsavedTemporaryChanges;
+    private string? _saveError;
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
     private ObservableCollection<object> _allRows = [];
@@ -108,6 +109,12 @@ public sealed partial class MenuWindow : Window
 
         SystemBackdrop = new DesktopAcrylicBackdrop();
         Activated += OnActivated;
+        // Group colors, the header color and the neutral tiles have a light and a dark version.
+        Root.ActualThemeChanged += (_, _) =>
+        {
+            UpdateGlow();
+            if (_drag is null && _renaming is null) RenderGroups();
+        };
     }
 
     /// <summary>Shows the window once off-screen without activating it, so XAML has rendered before the first real open.</summary>
@@ -328,7 +335,11 @@ public sealed partial class MenuWindow : Window
 
     private void UpdateStorageNotice()
     {
-        string? notice = LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice : _layoutUnavailable ? Loc.LayoutLockedNotice : null;
+        string? notice =
+            LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice + (DataFolderSetup.Problem is { } problem ? $" ({problem})" : "")
+            : _layoutUnavailable ? Loc.LayoutLockedNotice
+            : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
+            : null;
         StorageNotice.Text = notice ?? "";
         StorageNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -343,12 +354,15 @@ public sealed partial class MenuWindow : Window
         try
         {
             _store.Save(_layout);
+            _saveError = null;
             Log.Write("Saved layout: " + Describe(_layout));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            _saveError = ex.Message;
             Log.Write("Saving the layout failed: " + ex.Message);
         }
+        UpdateStorageNotice();
     }
 
     /// <summary>Keeps a dated copy before a change that replaces or removes a lot (import, removing a group).</summary>
@@ -450,7 +464,7 @@ public sealed partial class MenuWindow : Window
     {
         if (!_items.TryGetValue(id, out AppItem? item))
         {
-            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0, TileBackground = ThemeBrush("TileBrush") };
+            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0 };
             _items[id] = item;
             if (_sortedApps.Count > 0) RequestIcon(item, urgent: true);
         }
@@ -585,7 +599,7 @@ public sealed partial class MenuWindow : Window
                 e.Handled = true;
                 break;
             case VirtualKey.Down:
-                int first = AppList.Items.ToList().FindIndex(row => row is AppItem);
+                int first = AppList.Items.ToList().FindIndex(row => row is AppItem or FolderItem);
                 if (first >= 0)
                 {
                     AppList.SelectedIndex = Math.Max(first, AppList.SelectedIndex + (SearchBox.Text.Length > 0 ? 1 : 0));
@@ -773,7 +787,7 @@ public sealed partial class MenuWindow : Window
         (0xFFC39BFF, 0xFF6A3FC2), (0xFF6FD8F0, 0xFF0B7A93), (0xFFFF9D7A, 0xFFC0461F),
     ];
 
-    private Windows.UI.Color? _glowAccent;
+    private (Windows.UI.Color Accent, ElementTheme Theme)? _glowState;
 
     /// <summary>
     /// Lays a soft two-color wash over the acrylic: strongest in the top left corner behind the list and in a second hue
@@ -784,8 +798,8 @@ public sealed partial class MenuWindow : Window
     {
         var settings = new Windows.UI.ViewManagement.UISettings();
         Windows.UI.Color accent = settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
-        if (_glowAccent == accent) return;
-        _glowAccent = accent;
+        if (_glowState == (accent, Root.ActualTheme)) return;
+        _glowState = (accent, Root.ActualTheme);
         bool colorful = Saturation(accent) >= 0.35;
         Windows.UI.Color start = colorful ? accent : s_defaultGlowStart;
         Windows.UI.Color end = colorful ? settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2) : s_defaultGlowEnd;

@@ -3,6 +3,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32.SafeHandles;
 using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Core.Layout;
 using NaxStartMenu.Services;
 
 namespace NaxStartMenu;
@@ -17,6 +18,10 @@ public static class Program
     internal const string ExitArgument = "--exit";
     /// <summary>Runs this copy directly, even if it is the installed one and not elevated (for testing).</summary>
     private const string NoElevateArgument = "--no-elevate";
+    /// <summary>Run by the uninstaller: removes the data folders (see <see cref="SecureDataFolder.RemoveData"/>).</summary>
+    private const string RemoveDataArgument = "--remove-data";
+    /// <summary>With <see cref="RemoveDataArgument"/>: keeps the layouts in %ProgramData% for a later installation.</summary>
+    private const string KeepLayoutsArgument = "--keep-layouts";
 
     // Authenticated users may signal, and the medium integrity label lets a normal (unelevated) process signal the
     // events of the elevated instance, e.g. "Nax-StartMenu.exe --exit" from the installer or a shortcut.
@@ -27,6 +32,13 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Run before the data folder is prepared, so removing it never creates it first. It writes nothing, also no log.
+        if (args.Contains(RemoveDataArgument))
+        {
+            if (!AppLauncher.IsElevated) return 5;
+            return SecureDataFolder.RemoveData(includeShared: !args.Contains(KeepLayoutsArgument)) ? 0 : 1;
+        }
+
         // First of all: an elevated process must know its protected data folder before it writes anything.
         DataFolderSetup.Prepare();
 
