@@ -4,6 +4,7 @@
 
 - The keyboard and mouse hooks now recover independently through regular renewal, including after long Windows uptime.
 - The app list now hides documentation, website shortcuts, uninstallers, missing desktop targets and administrative utilities while retaining applications and games.
+- Control Panel, Windows Tools and the Run dialog stay in the app list.
 - Disabling automatic startup now preserves the scheduled task used for manual elevation, and updates retain the startup preference.
 - A manual `--show` launch now waits for the elevated instance to become ready and forwards the request.
 - Releasing a group outside the pinned area now cancels the drag.

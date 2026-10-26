@@ -10,6 +10,12 @@ internal static class AppVisibility
         ".exe", ".com", ".cmd", ".bat", ".ps1",
     };
 
+    // Windows entries the owner wants in the list although they have no program file of their own.
+    private static readonly HashSet<string> s_windowsEntries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.Windows.Explorer", "Microsoft.Windows.ControlPanel", "Microsoft.Windows.AdministrativeTools", "Microsoft.Windows.Shell.RunDialog",
+    };
+
     private static readonly HashSet<string> s_managementTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "appverif.exe", "cleanmgr.exe", "control.exe", "dfrgui.exe", "iscsicpl.exe", "MdSched.exe",
@@ -20,7 +26,7 @@ internal static class AppVisibility
     {
         if (Regex.IsMatch(name, @"^(uninstall|deinstallieren|désinstaller)\b|\b(entfernen|deinstallieren)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return false;
         if (id.Contains('!')) return true;
-        if (id == "Microsoft.Windows.Explorer") return true;
+        if (s_windowsEntries.Contains(id)) return true;
         target = string.IsNullOrWhiteSpace(target) ? id : target;
         target = Environment.ExpandEnvironmentVariables(target).Trim('"');
         if (Uri.TryCreate(target, UriKind.Absolute, out Uri? uri) && !uri.IsFile)

@@ -216,13 +216,16 @@ internal static class RegressionTests
             Check(!AppVisibility.IsApplication("taskschd", "Aufgabenplanung", @"C:\Windows\system32\taskschd.msc"), "Management consoles must be hidden.");
             Check(!AppVisibility.IsApplication("dll", "Internal library", @"C:\Windows\system32\example.dll"), "Libraries must be hidden.");
         }));
-        tests.Add(("RegressionTests.cs", "app_list_keeps_desktop_packaged_and_game_apps", "The app list keeps desktop apps, packaged apps, game launch links, Windows apps and Explorer.", () =>
+        tests.Add(("RegressionTests.cs", "app_list_keeps_desktop_packaged_and_game_apps", "The app list keeps desktop apps, packaged apps, game launch links, Windows apps, Explorer, Control Panel, Windows Tools and the Run dialog.", () =>
         {
             Check(AppVisibility.IsApplication("brave", "Brave", @"C:\Apps\brave.exe"), "Desktop applications must remain visible.");
             Check(AppVisibility.IsApplication("Package_123!Calculator", "Calculator", null), "Packaged applications must remain visible.");
             Check(AppVisibility.IsApplication("steam://rungameid/123", "A game", "steam://rungameid/123"), "Game shortcuts must remain visible.");
             Check(AppVisibility.IsApplication("notepad", "Notepad", @"C:\Windows\system32\notepad.exe"), "Windows applications must not be rejected by their directory.");
             Check(AppVisibility.IsApplication("Microsoft.Windows.Explorer", "Explorer", "::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}"), "Explorer must remain available.");
+            Check(AppVisibility.IsApplication("Microsoft.Windows.ControlPanel", "Systemsteuerung", null), "Control Panel must remain available.");
+            Check(AppVisibility.IsApplication("Microsoft.Windows.AdministrativeTools", "Windows-Tools", null), "Windows Tools must remain available.");
+            Check(AppVisibility.IsApplication("Microsoft.Windows.Shell.RunDialog", "Ausführen", null), "The Run dialog must remain available.");
         }));
     }
 
