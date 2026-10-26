@@ -723,16 +723,16 @@ public sealed partial class MenuWindow : Window
 
     private void BuildRail()
     {
-        Rail.Children.Add(RailButton(Loc.Account, "", 0xFF8AB4F8, () => Open("ms-settings:yourinfo")));
-        Rail.Children.Add(RailButton(Loc.Documents, "", 0xFF4FA3F7, () => Open("shell:Personal")));
-        Rail.Children.Add(RailButton(Loc.Downloads, "", 0xFF3CC68A, () => Open("shell:Downloads")));
-        Rail.Children.Add(RailButton(Loc.Music, "", 0xFFF2607E, () => Open("shell:My Music")));
-        Rail.Children.Add(RailButton(Loc.Pictures, "", 0xFFF5A623, () => Open("shell:My Pictures")));
-        Rail.Children.Add(RailButton(Loc.Videos, "", 0xFFAE7CF2, () => Open("shell:My Video")));
-        Rail.Children.Add(RailButton(Loc.Explorer, "", 0xFFF2C744, () => Open("explorer.exe")));
-        Rail.Children.Add(RailButton(Loc.Settings, "", 0xFF9AA9BC, () => Open("ms-settings:")));
+        Rail.Children.Add(RailButton(Loc.Account, "", 0xFFC4A7FF, () => Open("ms-settings:yourinfo")));
+        Rail.Children.Add(RailButton(Loc.Documents, "", 0xFFA78BFA, () => Open("shell:Personal")));
+        Rail.Children.Add(RailButton(Loc.Downloads, "", 0xFFF0A3FF, () => Open("shell:Downloads")));
+        Rail.Children.Add(RailButton(Loc.Music, "", 0xFFFF8FB8, () => Open("shell:My Music")));
+        Rail.Children.Add(RailButton(Loc.Pictures, "", 0xFFE879F9, () => Open("shell:My Pictures")));
+        Rail.Children.Add(RailButton(Loc.Videos, "", 0xFFC084FC, () => Open("shell:My Video")));
+        Rail.Children.Add(RailButton(Loc.Explorer, "", 0xFFD8B4FE, () => Open("explorer.exe")));
+        Rail.Children.Add(RailButton(Loc.Settings, "", 0xFFB9A7D6, () => Open("ms-settings:")));
 
-        Button power = RailButton(Loc.Power, "", 0xFFF0625F, null);
+        Button power = RailButton(Loc.Power, "", 0xFFFB7185, null);
         var flyout = new MenuFlyout { Placement = FlyoutPlacementMode.RightEdgeAlignedBottom };
         flyout.Items.Add(MenuItem(Loc.Lock, "", () => { HideMenu(); SystemActions.Lock(); }));
         flyout.Items.Add(MenuItem(Loc.SignOut, "", () => { HideMenu(); SystemActions.SignOut(); }));
@@ -776,33 +776,28 @@ public sealed partial class MenuWindow : Window
 
     // ---------------------------------------------------------------- accent glow
 
-    // Used instead of the accent color when that is too gray to give the menu any color (the default palette of the menu).
-    private static readonly Windows.UI.Color s_defaultGlowStart = Windows.UI.Color.FromArgb(255, 0x4F, 0x7B, 0xFF);
-    private static readonly Windows.UI.Color s_defaultGlowEnd = Windows.UI.Color.FromArgb(255, 0xB4, 0x5C, 0xF0);
+    // The menu's own purple palette; it does not follow the Windows accent color (App.xaml sets the accent to it as well).
+    private static readonly Windows.UI.Color s_glowStart = Windows.UI.Color.FromArgb(255, 0x8B, 0x3D, 0xFF);
+    private static readonly Windows.UI.Color s_glowEnd = Windows.UI.Color.FromArgb(255, 0xD9, 0x46, 0xEF);
 
-    // Group titles cycle through these, one color per group, in a dark and a light theme version.
+    // Group titles cycle through these shades of violet, orchid and pink, one per group, in a dark and a light version.
     private static readonly (uint Dark, uint Light)[] s_groupColors =
     [
-        (0xFF7FB2FF, 0xFF1F5FCC), (0xFFFF8FB1, 0xFFC2185B), (0xFF7EE0B5, 0xFF1B7F55), (0xFFFFC46B, 0xFFB86E00),
-        (0xFFC39BFF, 0xFF6A3FC2), (0xFF6FD8F0, 0xFF0B7A93), (0xFFFF9D7A, 0xFFC0461F),
+        (0xFFC4A7FF, 0xFF6D28D9), (0xFFF0A3FF, 0xFFA21CAF), (0xFFFF9EC7, 0xFFBE185D), (0xFFD8B4FE, 0xFF7E22CE),
+        (0xFFF472B6, 0xFFDB2777), (0xFFE9A8F2, 0xFF86198F), (0xFFB794F4, 0xFF5B21B6),
     ];
 
-    private (Windows.UI.Color Accent, ElementTheme Theme)? _glowState;
+    private ElementTheme? _glowTheme;
 
     /// <summary>
-    /// Lays a soft two-color wash over the acrylic: strongest in the top left corner behind the list and in a second hue
-    /// in the bottom right corner, fading out towards the middle. It uses the Windows accent color when that is colorful
-    /// and a blue to violet pair when the accent is gray, and it follows accent changes. Letter headers take the first color.
+    /// Lays a soft violet to magenta wash over the acrylic: violet in the top left corner behind the list, magenta in the
+    /// bottom right corner, fading out towards the middle. Letter headers are lavender.
     /// </summary>
     private void UpdateGlow()
     {
-        var settings = new Windows.UI.ViewManagement.UISettings();
-        Windows.UI.Color accent = settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
-        if (_glowState == (accent, Root.ActualTheme)) return;
-        _glowState = (accent, Root.ActualTheme);
-        bool colorful = Saturation(accent) >= 0.35;
-        Windows.UI.Color start = colorful ? accent : s_defaultGlowStart;
-        Windows.UI.Color end = colorful ? settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2) : s_defaultGlowEnd;
+        if (_glowTheme == Root.ActualTheme) return;
+        _glowTheme = Root.ActualTheme;
+        Windows.UI.Color start = s_glowStart, end = s_glowEnd;
         Windows.UI.Color With(Windows.UI.Color color, byte alpha) => Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
 
         var glow = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
@@ -812,16 +807,9 @@ public sealed partial class MenuWindow : Window
         glow.GradientStops.Add(new GradientStop { Color = With(end, 0x38), Offset = 1 });
         Glow.Background = glow;
 
-        bool light = Root.ActualTheme == ElementTheme.Light;
-        ((SolidColorBrush)Application.Current.Resources["HighlightTextBrush"]).Color = colorful
-            ? settings.GetColorValue(light ? Windows.UI.ViewManagement.UIColorType.AccentDark2 : Windows.UI.ViewManagement.UIColorType.AccentLight2)
-            : light ? Windows.UI.Color.FromArgb(255, 0x1F, 0x5F, 0xCC) : Windows.UI.Color.FromArgb(255, 0x9D, 0xB8, 0xFF);
-
-        static double Saturation(Windows.UI.Color color)
-        {
-            double max = Math.Max(color.R, Math.Max(color.G, color.B)), min = Math.Min(color.R, Math.Min(color.G, color.B));
-            return max == 0 ? 0 : (max - min) / max;
-        }
+        ((SolidColorBrush)Application.Current.Resources["HighlightTextBrush"]).Color = Root.ActualTheme == ElementTheme.Light
+            ? Windows.UI.Color.FromArgb(255, 0x6D, 0x28, 0xD9)
+            : Windows.UI.Color.FromArgb(255, 0xC4, 0xA7, 0xFF);
     }
 
     private Brush GroupTitleBrush(int index)

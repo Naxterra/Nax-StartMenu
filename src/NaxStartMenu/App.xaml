@@ -8,8 +8,17 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
-            <!-- Letter headers in the app list; the menu sets the color from the accent or its own palette. -->
-            <SolidColorBrush x:Key="HighlightTextBrush" Color="#9DB8FF" />
+            <!-- Letter headers in the app list; the menu sets the color for the current theme. -->
+            <SolidColorBrush x:Key="HighlightTextBrush" Color="#C4A7FF" />
+            <!-- The menu's own purple accent instead of the Windows accent color: selection marks, focus lines, the search
+                 box underline and the drop markers all take it. -->
+            <Color x:Key="SystemAccentColor">#8B3DFF</Color>
+            <Color x:Key="SystemAccentColorLight1">#A066FF</Color>
+            <Color x:Key="SystemAccentColorLight2">#B98CFF</Color>
+            <Color x:Key="SystemAccentColorLight3">#D4B8FF</Color>
+            <Color x:Key="SystemAccentColorDark1">#7428E6</Color>
+            <Color x:Key="SystemAccentColorDark2">#5B1BBF</Color>
+            <Color x:Key="SystemAccentColorDark3">#431392</Color>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="TileBrush" Color="#22FFFFFF" />
