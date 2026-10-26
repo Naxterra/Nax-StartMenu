@@ -437,6 +437,26 @@ internal static class RegressionTests
             Check(UninstalledPins.RemovableNow(pinned, new HashSet<string> { "a" }, NoOtherPins).Count == 0, "An incomplete read must offer nothing.");
             Check(UninstalledPins.RemovableNow(pinned, new HashSet<string> { "a", "b", "c" }, NoOtherPins).SequenceEqual(["d"]), "A complete read must offer the missing app.");
         }));
+        tests.Add(("RegressionTests.cs", "link_pins_do_not_hide_a_mostly_empty_read", "With six link pins and four app pins, a read that misses all four apps still counts as incomplete, so nothing is offered or removed.", () =>
+        {
+            string[] links = ["https://a.example/", "https://b.example/", "ms-settings:display", "shell:Downloads", "mailto:x@example.com", "steam://rungameid/1"];
+            string[] pinned = [.. links, "app1", "app2", "app3", "app4"];
+            var present = new HashSet<string>();
+            Check(UninstalledPins.RemovableNow(pinned, present, AppLauncher.IsOtherPin).Count == 0, "The command must offer nothing.");
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            for (int minute = 0; minute <= 30; minute += 10) Check(tracker.Update(pinned, present, AppLauncher.IsOtherPin, start.AddMinutes(minute)).Count == 0, "Nothing may be removed.");
+        }));
+        tests.Add(("RegressionTests.cs", "small_layout_can_still_be_cleaned_up", "A layout with one app pin, or with two of three apps uninstalled, still gets its missing tiles offered and removed.", () =>
+        {
+            Check(UninstalledPins.RemovableNow(["gone"], new HashSet<string>(), NoOtherPins).SequenceEqual(["gone"]), "A single missing app must be offered.");
+            Check(UninstalledPins.RemovableNow(["kept", "gone1", "gone2"], new HashSet<string> { "kept" }, NoOtherPins).Count == 2, "Two of three missing apps must be offered.");
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start);
+            tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start.AddMinutes(5));
+            Check(tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start.AddMinutes(10)).SequenceEqual(["gone"]), "The single missing app must be removed automatically.");
+        }));
         tests.Add(("RegressionTests.cs", "file_and_web_pins_are_never_treated_as_uninstalled", "A pinned file, folder or website never appears in the Applications folder and is never reported for removal.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));

@@ -6,11 +6,13 @@ namespace NaxStartMenu.Core.Layout;
 /// <see cref="RequiredReads"/> separate catalog reads in a row that span the grace period; one read that finds it again
 /// starts over. A read in which more than half of the pinned apps are missing looks incomplete (for example while apps
 /// are still registering after sign-in or a Windows update): it removes nothing and resets every count, so it can never
-/// start a clock that a later read finishes.
+/// start a clock that a later read finishes. Only app pins count for that share, never pinned files or links, and the
+/// check needs at least <see cref="MinimumAppPinsForCheck"/> app pins, so a small layout can still be cleaned up.
 /// </summary>
 public sealed class UninstalledPins(TimeSpan gracePeriod)
 {
     public const int RequiredReads = 3;
+    public const int MinimumAppPinsForCheck = 4;
 
     private readonly Dictionary<string, (DateTime First, int Reads)> _missing = new(StringComparer.OrdinalIgnoreCase);
 
@@ -22,7 +24,7 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
     {
         var pins = new HashSet<string>(pinned, StringComparer.OrdinalIgnoreCase);
         List<string> missing = MissingApps(pins, present, isOtherPin);
-        if (LooksIncomplete(missing.Count, pins.Count))
+        if (LooksIncomplete(missing.Count, pins, present, isOtherPin))
         {
             _missing.Clear();
             return [];
@@ -46,11 +48,18 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
     {
         var pins = new HashSet<string>(pinned, StringComparer.OrdinalIgnoreCase);
         List<string> missing = MissingApps(pins, present, isOtherPin);
-        return LooksIncomplete(missing.Count, pins.Count) ? [] : missing;
+        return LooksIncomplete(missing.Count, pins, present, isOtherPin) ? [] : missing;
     }
 
-    /// <summary>More than half of the pinned apps missing at once means the app list is still being built.</summary>
-    private static bool LooksIncomplete(int missing, int pinned) => missing * 2 > pinned;
+    /// <summary>
+    /// More than half of the pinned apps missing at once means the app list is still being built. Pins that are in the
+    /// list or are apps count; pinned files and links do not, so they cannot hide a mostly empty read.
+    /// </summary>
+    private static bool LooksIncomplete(int missing, HashSet<string> pins, IReadOnlySet<string> present, Func<string, bool> isOtherPin)
+    {
+        int appPins = pins.Count(id => present.Contains(id) || !isOtherPin(id));
+        return appPins >= MinimumAppPinsForCheck && missing * 2 > appPins;
+    }
 
     /// <summary>The pinned apps that are not in the Applications folder, leaving out pins that are not apps.</summary>
     public static List<string> MissingApps(IEnumerable<string> pinned, IReadOnlySet<string> present, Func<string, bool> isOtherPin) =>

@@ -84,7 +84,11 @@ public static class AppLauncher
     /// drive, or a drive that is not connected) or that still exist. Only app ids and a missing program file on a local
     /// fixed drive count as possibly uninstalled.
     /// </summary>
-    /// <remarks>Network paths are recognized from the text alone, so this never waits for a server.</remarks>
+    /// <remarks>
+    /// UNC paths and network or removable drives are recognized without reading the disk. A local path can still lead to
+    /// a share through a junction or a redirected folder, and then the existence check waits for that server, so callers
+    /// run this off the UI thread.
+    /// </remarks>
     public static bool IsOtherPin(string appId)
     {
         if (appId.StartsWith("::", StringComparison.Ordinal)) return true;

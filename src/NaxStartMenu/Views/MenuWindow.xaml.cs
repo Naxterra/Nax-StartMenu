@@ -45,6 +45,8 @@ public sealed partial class MenuWindow : Window
     private bool _unsavedTemporaryChanges;
     private string? _saveError;
     private readonly UninstalledPins _uninstalledPins = new(CleanupGracePeriod());
+    private HashSet<string> _checkedPins = [];
+    private HashSet<string> _otherPins = [];
 
     /// <summary>Ten minutes; a debug build takes a shorter wait from NAXSTART_CLEANUP_GRACE_SECONDS for UI tests.</summary>
     private static TimeSpan CleanupGracePeriod()
@@ -410,27 +412,35 @@ public sealed partial class MenuWindow : Window
     {
         if (_catalogLoading) return;
         _catalogLoading = true;
+        string[] pins = _layout.AllGroups.SelectMany(group => group.Tiles).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         _shell.Post(() =>
         {
             List<AppEntry> apps;
+            var otherPins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 apps = AppCatalog.Enumerate(includeHidden: true);
+                // Classified here, off the UI thread: a pinned path can lead to a slow or unreachable server through a
+                // link, and checking it must never freeze the menu.
+                var present = new HashSet<string>(apps.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
+                foreach (string pin in pins.Where(pin => !present.Contains(pin) && AppLauncher.IsOtherPin(pin))) otherPins.Add(pin);
             }
             catch (Exception ex)
             {
                 Log.Write("Reading the app list failed: " + ex);
                 apps = [];
             }
-            DispatcherQueue.TryEnqueue(() => ApplyCatalog(apps));
+            DispatcherQueue.TryEnqueue(() => ApplyCatalog(apps, pins, otherPins));
         }, urgent: true);
     }
 
-    private void ApplyCatalog(List<AppEntry> apps)
+    private void ApplyCatalog(List<AppEntry> apps, string[] checkedPins, HashSet<string> otherPins)
     {
         _catalogLoading = false;
         if (apps.Count == 0) return;
         _catalogLoadedAt = DateTime.UtcNow;
+        _checkedPins = new HashSet<string>(checkedPins, StringComparer.OrdinalIgnoreCase);
+        _otherPins = otherPins;
         List<AppEntry> sorted = AppSorting.Sort(apps, _culture);
         RemoveUninstalledPins(sorted);
         if (sorted.SequenceEqual(_catalogSnapshot)) return;
@@ -486,7 +496,7 @@ public sealed partial class MenuWindow : Window
     private void RemoveUninstalledPins(List<AppEntry> catalog)
     {
         var present = new HashSet<string>(catalog.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
-        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsOtherPin, DateTime.UtcNow);
+        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, IsOtherPin, DateTime.UtcNow);
         if (gone.Count > 0) RemovePins(gone, "Removed the tiles of uninstalled apps");
     }
 
@@ -495,8 +505,14 @@ public sealed partial class MenuWindow : Window
     {
         if (_catalogSnapshot.Count == 0) return []; // the app list has not been read yet
         var present = new HashSet<string>(_catalogSnapshot.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
-        return UninstalledPins.RemovableNow(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsOtherPin);
+        return UninstalledPins.RemovableNow(_layout.AllGroups.SelectMany(group => group.Tiles), present, IsOtherPin);
     }
+
+    /// <summary>
+    /// The result of <see cref="AppLauncher.IsOtherPin"/> from the last catalog read, worked out on the shell thread. A pin
+    /// added since that read has not been checked yet and counts as another pin, so it is kept.
+    /// </summary>
+    private bool IsOtherPin(string id) => !_checkedPins.Contains(id) || _otherPins.Contains(id);
 
     private void RemovePins(List<string> ids, string logText)
     {
