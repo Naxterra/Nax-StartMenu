@@ -44,6 +44,7 @@ public sealed partial class MenuWindow : Window
     private bool _layoutUnavailable;
     private bool _unsavedTemporaryChanges;
     private string? _saveError;
+    private readonly UninstalledPins _uninstalledPins = new(TimeSpan.FromMinutes(10));
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
     private ObservableCollection<object> _allRows = [];
@@ -414,6 +415,7 @@ public sealed partial class MenuWindow : Window
         if (apps.Count == 0) return;
         _catalogLoadedAt = DateTime.UtcNow;
         List<AppEntry> sorted = AppSorting.Sort(apps, _culture);
+        RemoveUninstalledPins(sorted);
         if (sorted.SequenceEqual(_catalogSnapshot)) return;
         _catalogSnapshot = sorted;
         _sortedApps = sorted.Where(app => app.ShowInAppList).ToList();
@@ -458,6 +460,22 @@ public sealed partial class MenuWindow : Window
         if (_drag is null && _renaming is null) RenderGroups(); // names update through bindings; a drag or rename must keep its elements
 
         foreach (AppEntry app in _sortedApps) RequestIcon(_items[app.Id], urgent: false);
+    }
+
+    /// <summary>
+    /// Removes the tiles of apps that have been uninstalled (see <see cref="UninstalledPins"/>). A dated copy of the layout
+    /// is kept first, and nothing is removed while the layout could not be read or a tile is being dragged or renamed.
+    /// </summary>
+    private void RemoveUninstalledPins(List<AppEntry> catalog)
+    {
+        var present = new HashSet<string>(catalog.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
+        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, DateTime.UtcNow);
+        if (gone.Count == 0 || _layoutUnavailable || _drag is not null || _renaming is not null) return;
+        BackUpLayout("cleanup");
+        foreach (string id in gone) _layout.Unpin(id);
+        Log.Write("Removed the tiles of uninstalled apps: " + string.Join(", ", gone));
+        SaveLayout();
+        RenderGroups();
     }
 
     private AppItem GetItem(string id)

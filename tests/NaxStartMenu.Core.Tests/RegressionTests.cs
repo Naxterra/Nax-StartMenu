@@ -361,6 +361,37 @@ internal static class RegressionTests
         {
             Check(SecureDataFolder.IsTrusted(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files must count as trusted.");
         }));
+        tests.Add(("RegressionTests.cs", "uninstalled_app_tile_goes_only_after_grace_period", "A pinned app that is missing from the Applications folder is kept for ten minutes and only then reported for removal.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["word", "excel", "calc"];
+            var present = new HashSet<string> { "word", "excel" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            Check(tracker.Update(pinned, present, start).Count == 0, "A freshly missing app must be kept.");
+            Check(tracker.Update(pinned, present, start.AddMinutes(9)).Count == 0, "It must be kept within the grace period.");
+            Check(tracker.Update(pinned, present, start.AddMinutes(10)).SequenceEqual(["calc"]), "After ten minutes it must be reported.");
+        }));
+        tests.Add(("RegressionTests.cs", "app_back_after_store_update_keeps_its_tile", "An app that disappears briefly (as during a Store update) and comes back starts its grace period over and is never removed.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["word", "excel", "store-app"];
+            var without = new HashSet<string> { "word", "excel" };
+            var with = new HashSet<string> { "word", "excel", "store-app" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(pinned, without, start);
+            tracker.Update(pinned, with, start.AddMinutes(5));
+            Check(tracker.Update(pinned, without, start.AddMinutes(11)).Count == 0, "Missing again must start a new grace period.");
+            Check(tracker.Update(pinned, without, start.AddMinutes(21)).SequenceEqual(["store-app"]), "Only ten minutes after missing again may it be reported.");
+        }));
+        tests.Add(("RegressionTests.cs", "incomplete_app_list_removes_no_tiles", "When more than half of the pinned apps are missing at once, the read looks incomplete and no tile is reported, however long it lasts.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["a", "b", "c", "d"];
+            var present = new HashSet<string> { "a" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(pinned, present, start);
+            Check(tracker.Update(pinned, present, start.AddHours(1)).Count == 0, "No tile may be removed after an incomplete read.");
+        }));
         tests.Add(("RegressionTests.cs", "tile_color_follows_icon_and_gray_icons_stay_neutral", "A mostly green icon gets a green tile color, and a gray icon gets no color, so its tile keeps the neutral look.", () =>
         {
             TileColor? green = IconColors.Dominant(SolidIcon(0x1D, 0xB9, 0x54));
