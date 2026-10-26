@@ -2,7 +2,7 @@
 
 This list names what Nax-StartMenu must never do. Every release report marks each item as verified by a named test or as not verified.
 
-1. The menu never loses or silently overwrites the user's layout. A damaged layout file is backed up under its own name before it is repaired or replaced, and a layout that cannot be read is never saved over.
+1. The menu never loses or silently overwrites the user's layout. A damaged layout file is backed up under its own name before it is repaired or replaced, and a layout that cannot be read is never saved over. The only automatic layout change is removing the tiles of uninstalled apps, and a dated copy of the layout is kept first.
 2. A crash or power loss never leaves `layout.json` half-written or empty.
 3. A locked or unreadable data file never stops the menu from starting, and a failed start never leaves a process behind that blocks later starts.
 4. An app started from the menu never runs with administrator rights unless the user chose that, and then Windows always shows its UAC prompt.
