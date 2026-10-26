@@ -361,27 +361,37 @@ internal static class RegressionTests
         {
             Check(SecureDataFolder.IsTrusted(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files must count as trusted.");
         }));
-        tests.Add(("RegressionTests.cs", "uninstalled_app_tile_goes_only_after_grace_period", "A pinned app that is missing from the Applications folder is kept for ten minutes and only then reported for removal.", () =>
+        tests.Add(("RegressionTests.cs", "uninstalled_app_tile_goes_after_three_reads_over_ten_minutes", "A pinned app missing from the Applications folder is reported for removal only once three reads in a row over at least ten minutes have missed it.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
             string[] pinned = ["word", "excel", "calc"];
             var present = new HashSet<string> { "word", "excel" };
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
-            Check(tracker.Update(pinned, present, start).Count == 0, "A freshly missing app must be kept.");
-            Check(tracker.Update(pinned, present, start.AddMinutes(9)).Count == 0, "It must be kept within the grace period.");
-            Check(tracker.Update(pinned, present, start.AddMinutes(10)).SequenceEqual(["calc"]), "After ten minutes it must be reported.");
+            Check(tracker.Update(pinned, present, NoOtherPins, start).Count == 0, "A freshly missing app must be kept.");
+            Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(11)).Count == 0, "Two reads must not be enough, however far apart.");
+            Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(12)).SequenceEqual(["calc"]), "The third read after ten minutes must report it.");
         }));
-        tests.Add(("RegressionTests.cs", "app_back_after_store_update_keeps_its_tile", "An app that disappears briefly (as during a Store update) and comes back starts its grace period over and is never removed.", () =>
+        tests.Add(("RegressionTests.cs", "three_quick_reads_remove_nothing", "Three reads that miss an app within a few minutes do not remove its tile, because the ten minutes have not passed.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["word", "excel", "calc"];
+            var present = new HashSet<string> { "word", "excel" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            for (int minute = 0; minute <= 9; minute += 3) Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(minute)).Count == 0, $"No removal at minute {minute}.");
+        }));
+        tests.Add(("RegressionTests.cs", "app_back_after_store_update_keeps_its_tile", "An app that disappears briefly (as during a Store update) and comes back starts over, so later reads need the full count and time again.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
             string[] pinned = ["word", "excel", "store-app"];
             var without = new HashSet<string> { "word", "excel" };
             var with = new HashSet<string> { "word", "excel", "store-app" };
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
-            tracker.Update(pinned, without, start);
-            tracker.Update(pinned, with, start.AddMinutes(5));
-            Check(tracker.Update(pinned, without, start.AddMinutes(11)).Count == 0, "Missing again must start a new grace period.");
-            Check(tracker.Update(pinned, without, start.AddMinutes(21)).SequenceEqual(["store-app"]), "Only ten minutes after missing again may it be reported.");
+            tracker.Update(pinned, without, NoOtherPins, start);
+            tracker.Update(pinned, without, NoOtherPins, start.AddMinutes(5));
+            tracker.Update(pinned, with, NoOtherPins, start.AddMinutes(8));
+            Check(tracker.Update(pinned, without, NoOtherPins, start.AddMinutes(15)).Count == 0, "Missing again must start over.");
+            Check(tracker.Update(pinned, without, NoOtherPins, start.AddMinutes(20)).Count == 0, "Two reads after the return are not enough.");
+            Check(tracker.Update(pinned, without, NoOtherPins, start.AddMinutes(26)).SequenceEqual(["store-app"]), "Three reads over ten minutes after the return must report it.");
         }));
         tests.Add(("RegressionTests.cs", "incomplete_app_list_removes_no_tiles", "When more than half of the pinned apps are missing at once, the read looks incomplete and no tile is reported, however long it lasts.", () =>
         {
@@ -389,8 +399,30 @@ internal static class RegressionTests
             string[] pinned = ["a", "b", "c", "d"];
             var present = new HashSet<string> { "a" };
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
-            tracker.Update(pinned, present, start);
-            Check(tracker.Update(pinned, present, start.AddHours(1)).Count == 0, "No tile may be removed after an incomplete read.");
+            for (int minute = 0; minute <= 60; minute += 20) Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(minute)).Count == 0, "No tile may be removed after an incomplete read.");
+        }));
+        tests.Add(("RegressionTests.cs", "incomplete_read_never_starts_the_clock", "After sign-in most apps are still registering: the incomplete first read must not count, so a later partial read cannot remove the apps that are still registering.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+            var early = new HashSet<string> { "a", "b", "c" };
+            var later = new HashSet<string> { "a", "b", "c", "d", "e", "f", "g" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(pinned, early, NoOtherPins, start);
+            tracker.Update(pinned, early, NoOtherPins, start.AddMinutes(5));
+            Check(tracker.Update(pinned, later, NoOtherPins, start.AddMinutes(12)).Count == 0, "The first complete read after incomplete ones must not remove anything.");
+        }));
+        tests.Add(("RegressionTests.cs", "file_and_web_pins_are_never_treated_as_uninstalled", "A pinned file, folder or website never appears in the Applications folder and is never reported for removal.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string folder = AppContext.BaseDirectory.TrimEnd('\\');
+            string file = Path.Combine(folder, "NaxStartMenu.Core.dll");
+            string[] pinned = ["word", "excel", "notes", "more", file, folder, "https://example.com/"];
+            var present = new HashSet<string> { "word", "excel", "notes", "more" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            for (int minute = 0; minute <= 30; minute += 10) Check(tracker.Update(pinned, present, AppLauncher.IsFileOrWebPin, start.AddMinutes(minute)).Count == 0, "File, folder and web pins must never be reported.");
+            Check(AppLauncher.IsFileOrWebPin(file) && AppLauncher.IsFileOrWebPin(folder) && AppLauncher.IsFileOrWebPin("https://example.com/"), "All three must count as non-app pins.");
+            Check(!AppLauncher.IsFileOrWebPin("TheDocumentFoundation.LibreOffice.Calc") && !AppLauncher.IsFileOrWebPin(Path.Combine(folder, "uninstalled.exe")), "An app id and a deleted program file must count as apps.");
         }));
         tests.Add(("RegressionTests.cs", "tile_color_follows_icon_and_gray_icons_stay_neutral", "A mostly green icon gets a green tile color, and a gray icon gets no color, so its tile keeps the neutral look.", () =>
         {
@@ -400,6 +432,8 @@ internal static class RegressionTests
             Check(IconColors.Dominant(new IconPixels(4, 4, new byte[64])) is null, "A fully transparent icon must not get a tile color.");
         }));
     }
+
+    private static bool NoOtherPins(string id) => false;
 
     /// <summary>An opaque 8 by 8 icon in one color.</summary>
     private static IconPixels SolidIcon(byte r, byte g, byte b)

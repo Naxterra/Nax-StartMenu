@@ -19,6 +19,7 @@ internal static class Loc
     public static string SortGroup => IsGerman ? "Kacheln von A bis Z sortieren" : "Sort tiles A to Z";
     public static string RemoveGroup => IsGerman ? "Gruppe entfernen" : "Remove group";
     public static string ImportStart11 => IsGerman ? "Layout aus Start11 übernehmen (ersetzt das aktuelle)" : "Import layout from Start11 (replaces the current one)";
+    public static string RemoveUninstalledTiles => IsGerman ? "Kacheln deinstallierter Apps entfernen" : "Remove tiles of uninstalled apps";
     public static string StartWithWindows => IsGerman ? "Mit Windows starten" : "Start with Windows";
     public static string Exit => IsGerman ? "Nax-StartMenu beenden" : "Exit Nax-StartMenu";
     public static string DropForNewGroup => IsGerman ? "Hier ablegen für eine neue Gruppe" : "Drop here for a new group";

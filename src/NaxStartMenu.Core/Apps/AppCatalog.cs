@@ -36,7 +36,10 @@ public static class AppCatalog
             try
             {
                 var batch = new IShellItem[1];
-                while (enumerator.Next(1, batch, out uint fetched) == 0 && fetched == 1)
+                int status;
+                // S_FALSE ends the list. An error must not pass for the end: a cut-off list would make pinned apps look
+                // uninstalled, so it throws and the whole read is discarded.
+                while ((status = enumerator.Next(1, batch, out uint fetched)) == 0 && fetched == 1)
                 {
                     IShellItem item = batch[0];
                     try
@@ -56,6 +59,7 @@ public static class AppCatalog
                         Marshal.ReleaseComObject(item);
                     }
                 }
+                if (status < 0) Marshal.ThrowExceptionForHR(status);
             }
             finally
             {

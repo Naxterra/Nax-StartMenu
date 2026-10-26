@@ -2,27 +2,43 @@ namespace NaxStartMenu.Core.Layout;
 
 /// <summary>
 /// Decides when a pinned app counts as uninstalled, so its tile can be removed. An app also disappears from the
-/// Applications folder for a moment while the Store updates it, so a tile only goes after its app has been missing for a
-/// grace period in every catalog read since. A read in which most pinned apps are missing at once looks incomplete
-/// (for example right after sign-in) and removes nothing.
+/// Applications folder for a moment while the Store updates it, so a tile only goes after its app was missing in at least
+/// <see cref="RequiredReads"/> separate catalog reads in a row that span the grace period; one read that finds it again
+/// starts over. A read in which more than half of the pinned apps are missing looks incomplete (for example while apps
+/// are still registering after sign-in or a Windows update): it removes nothing and resets every count, so it can never
+/// start a clock that a later read finishes.
 /// </summary>
 public sealed class UninstalledPins(TimeSpan gracePeriod)
 {
-    private readonly Dictionary<string, DateTime> _missingSince = new(StringComparer.OrdinalIgnoreCase);
+    public const int RequiredReads = 3;
 
-    /// <summary>Records one catalog read and returns the pinned apps whose tiles should be removed now.</summary>
+    private readonly Dictionary<string, (DateTime First, int Reads)> _missing = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Records one complete catalog read and returns the pinned apps whose tiles should be removed now.</summary>
     /// <param name="pinned">The app ids of all pinned tiles.</param>
     /// <param name="present">The ids of every entry in the Applications folder, including those the list hides.</param>
-    public List<string> Update(IEnumerable<string> pinned, IReadOnlySet<string> present, DateTime now)
+    /// <param name="isOtherPin">True for a pin that is not an app, such as an existing file or folder or a website.</param>
+    public List<string> Update(IEnumerable<string> pinned, IReadOnlySet<string> present, Func<string, bool> isOtherPin, DateTime now)
     {
         var pins = new HashSet<string>(pinned, StringComparer.OrdinalIgnoreCase);
-        foreach (string id in _missingSince.Keys.ToList())
+        List<string> missing = MissingApps(pins, present, isOtherPin);
+        if (missing.Count * 2 > pins.Count)
         {
-            if (present.Contains(id) || !pins.Contains(id)) _missingSince.Remove(id); // back, or no longer pinned
+            _missing.Clear();
+            return [];
         }
-        List<string> missing = pins.Where(id => !present.Contains(id)).ToList();
-        foreach (string id in missing) _missingSince.TryAdd(id, now);
-        if (missing.Count * 2 > pins.Count) return [];
-        return missing.Where(id => now - _missingSince[id] >= gracePeriod).ToList();
+        foreach (string id in _missing.Keys.Except(missing, StringComparer.OrdinalIgnoreCase).ToList()) _missing.Remove(id);
+        var gone = new List<string>();
+        foreach (string id in missing)
+        {
+            (DateTime first, int reads) = _missing.TryGetValue(id, out var seen) ? (seen.First, seen.Reads + 1) : (now, 1);
+            _missing[id] = (first, reads);
+            if (reads >= RequiredReads && now - first >= gracePeriod) gone.Add(id);
+        }
+        return gone;
     }
+
+    /// <summary>The pinned apps that are not in the Applications folder, leaving out pins that are not apps.</summary>
+    public static List<string> MissingApps(IEnumerable<string> pinned, IReadOnlySet<string> present, Func<string, bool> isOtherPin) =>
+        pinned.Distinct(StringComparer.OrdinalIgnoreCase).Where(id => !present.Contains(id) && !isOtherPin(id)).ToList();
 }

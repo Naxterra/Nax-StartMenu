@@ -75,7 +75,22 @@ public static class AppLauncher
     }
 
     /// <summary>The executable behind a desktop app id, or null for packaged apps and unknown ids.</summary>
-    public static string? TryGetFilePath(string appId)
+    public static string? TryGetFilePath(string appId) => ResolvePath(appId) is { } path && File.Exists(path) ? path : null;
+
+    /// <summary>
+    /// True for a pin that is not an app: an existing file or folder, or a web or file link. Such pins never appear in the
+    /// Applications folder, so their absence there does not mean anything was uninstalled.
+    /// </summary>
+    public static bool IsFileOrWebPin(string appId)
+    {
+        // Checked as text: Uri would also accept a plain path such as C:\App\app.exe as a file URI.
+        if (appId.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || appId.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            appId.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return true;
+        return ResolvePath(appId) is { } path && (File.Exists(path) || Directory.Exists(path));
+    }
+
+    /// <summary>The full path an id stands for ("{known folder GUID}\rest" or a plain path), or null.</summary>
+    private static string? ResolvePath(string appId)
     {
         string path = appId;
         if (appId.StartsWith('{'))
@@ -87,7 +102,8 @@ public static class AppLauncher
             if (folder is null) return null;
             path = folder + appId[(end + 1)..];
         }
-        return Path.IsPathFullyQualified(path) && File.Exists(path) ? path : null;
+        path = Environment.ExpandEnvironmentVariables(path);
+        return Path.IsPathFullyQualified(path) ? path : null;
     }
 
     public static bool CanRunAsAdministrator(string appId) => TryGetFilePath(appId) is not null;

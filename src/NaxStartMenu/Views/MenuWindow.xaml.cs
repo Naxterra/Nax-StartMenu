@@ -366,20 +366,28 @@ public sealed partial class MenuWindow : Window
         UpdateStorageNotice();
     }
 
-    /// <summary>Keeps a dated copy before a change that replaces or removes a lot (import, removing a group).</summary>
-    private void BackUpLayout(string reason)
+    /// <summary>
+    /// Keeps a dated copy before a change that replaces or removes a lot (import, removing a group or tiles of uninstalled
+    /// apps). The five newest copies of each kind are kept, and the oldest one too, so the state from before the first such
+    /// change survives any number of later ones. Returns false when no copy could be made of an existing layout.
+    /// </summary>
+    private bool BackUpLayout(string reason)
     {
-        if (_layoutUnavailable) return;
+        if (_layoutUnavailable || LayoutStore.StorageDisabled) return false;
         try
         {
             string copy = Path.Combine(LayoutStore.DataDirectory, $"layout.before-{reason}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.json");
-            if (LayoutStore.IsRedirected(LayoutStore.DataDirectory) || LayoutStore.IsRedirected(copy)) return;
-            if (_store.Exists) File.Copy(_store.FilePath, copy, overwrite: false);
-            foreach (string old in Directory.GetFiles(LayoutStore.DataDirectory, $"layout.before-{reason}-*.json").OrderDescending().Skip(5)) File.Delete(old);
+            if (LayoutStore.IsRedirected(LayoutStore.DataDirectory) || LayoutStore.IsRedirected(copy)) return false;
+            if (!_store.Exists) return true; // nothing saved yet, so nothing can be lost
+            File.Copy(_store.FilePath, copy, overwrite: false);
+            List<string> copies = Directory.GetFiles(LayoutStore.DataDirectory, $"layout.before-{reason}-*.json").Order().ToList();
+            foreach (string old in copies.Skip(1).Reverse().Skip(5)) File.Delete(old);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Write($"Backing up the layout before {reason} failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -463,17 +471,34 @@ public sealed partial class MenuWindow : Window
     }
 
     /// <summary>
-    /// Removes the tiles of apps that have been uninstalled (see <see cref="UninstalledPins"/>). A dated copy of the layout
-    /// is kept first, and nothing is removed while the layout could not be read or a tile is being dragged or renamed.
+    /// Removes the tiles of apps that have been uninstalled (see <see cref="UninstalledPins"/>). Nothing is removed while
+    /// the layout could not be read, a tile is being dragged or renamed, or no backup of the layout could be made.
     /// </summary>
     private void RemoveUninstalledPins(List<AppEntry> catalog)
     {
         var present = new HashSet<string>(catalog.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
-        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, DateTime.UtcNow);
-        if (gone.Count == 0 || _layoutUnavailable || _drag is not null || _renaming is not null) return;
-        BackUpLayout("cleanup");
-        foreach (string id in gone) _layout.Unpin(id);
-        Log.Write("Removed the tiles of uninstalled apps: " + string.Join(", ", gone));
+        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsFileOrWebPin, DateTime.UtcNow);
+        if (gone.Count > 0) RemovePins(gone, "Removed the tiles of uninstalled apps");
+    }
+
+    /// <summary>The pinned apps that are no longer installed, for the "remove tiles of uninstalled apps" command.</summary>
+    private List<string> MissingPins()
+    {
+        if (_catalogSnapshot.Count == 0) return []; // the app list has not been read yet
+        var present = new HashSet<string>(_catalogSnapshot.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
+        return UninstalledPins.MissingApps(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsFileOrWebPin);
+    }
+
+    private void RemovePins(List<string> ids, string logText)
+    {
+        if (_layoutUnavailable || _drag is not null || _renaming is not null) return;
+        if (!BackUpLayout("cleanup"))
+        {
+            Log.Write($"{logText} was skipped, because no backup of the layout could be made: {string.Join(", ", ids)}");
+            return;
+        }
+        foreach (string id in ids) _layout.Unpin(id);
+        Log.Write($"{logText}: {string.Join(", ", ids)}");
         SaveLayout();
         RenderGroups();
     }
@@ -850,6 +875,11 @@ public sealed partial class MenuWindow : Window
             RenderGroups();
             StartRename(created.Id);
         }));
+        List<string> missing = MissingPins();
+        if (missing.Count > 0)
+        {
+            flyout.Items.Add(MenuItem($"{Loc.RemoveUninstalledTiles} ({missing.Count})", "", () => RemovePins(missing, "Removed the tiles of uninstalled apps on request")));
+        }
         if (Start11Import.IsAvailable())
         {
             flyout.Items.Add(MenuItem(Loc.ImportStart11, "", () =>
