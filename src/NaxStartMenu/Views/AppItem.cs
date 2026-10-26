@@ -35,6 +35,20 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
 
     public bool IconRequested { get; set; }
 
+    /// <summary>The tile background: a gradient in the icon's color, or the neutral tile brush for gray icons.</summary>
+    public Brush? TileBackground
+    {
+        get => field;
+        set => Set(ref field, value);
+    }
+
+    /// <summary>The thin tile edge in the icon's color, transparent for neutral tiles.</summary>
+    public Brush? TileBorder
+    {
+        get => field;
+        set => Set(ref field, value);
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private bool Set<T>(ref T storage, T value, [CallerMemberName] string? name = null)
@@ -58,6 +72,35 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
         if (underscore > 0) tail = tail[..underscore];
         return tail;
     }
+}
+
+/// <summary>A Start Menu folder in the app list ("Git", "Python"); its apps show below it while it is open.</summary>
+public sealed class FolderItem(string name, List<AppItem> apps) : INotifyPropertyChanged
+{
+    public string Name { get; } = name;
+
+    public List<AppItem> Apps { get; } = apps;
+
+    // The first four apps make up the folder's icon, like in the Windows list.
+    public AppItem? App0 => Apps.ElementAtOrDefault(0);
+    public AppItem? App1 => Apps.ElementAtOrDefault(1);
+    public AppItem? App2 => Apps.ElementAtOrDefault(2);
+    public AppItem? App3 => Apps.ElementAtOrDefault(3);
+
+    public bool IsExpanded
+    {
+        get => field;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Chevron)));
+        }
+    }
+
+    public string Chevron => IsExpanded ? "" : "";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 /// <summary>A letter header row ("#", "A", ...) in the app list.</summary>

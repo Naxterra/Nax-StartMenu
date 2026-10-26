@@ -5,7 +5,11 @@ namespace NaxStartMenu.Core.Apps;
 
 /// <param name="Id">The AppsFolder parsing name: an AppUserModelID or a (known-folder) path. Start11 stores the same.</param>
 /// <param name="Name">The localized display name, as the Windows "All apps" list shows it.</param>
-public sealed record AppEntry(string Id, string Name, bool ShowInAppList = true);
+public sealed record AppEntry(string Id, string Name, bool ShowInAppList = true)
+{
+    /// <summary>The Start Menu folder the app list shows this app in, or null for a top-level entry.</summary>
+    public string? Folder { get; init; }
+}
 
 /// <summary>A 32-bit premultiplied BGRA image, top-down.</summary>
 public sealed record IconPixels(int Width, int Height, byte[] Bgra);
@@ -22,6 +26,7 @@ public static class AppCatalog
     public static List<AppEntry> Enumerate(bool includeHidden = false)
     {
         var result = new List<AppEntry>();
+        var targets = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         Marshal.ThrowExceptionForHR(ShellNative.SHGetKnownFolderItem(ShellNative.FolderIdAppsFolder, 0, IntPtr.Zero, ShellNative.IidShellItem, out IShellItem folder));
         try
         {
@@ -44,6 +49,7 @@ public static class AppCatalog
                         if (visible && target is not null && Path.IsPathFullyQualified(target))
                             visible = File.Exists(Environment.ExpandEnvironmentVariables(target));
                         if (includeHidden || visible) result.Add(new AppEntry(id, name, visible));
+                        if (visible) targets[id] = target;
                     }
                     finally
                     {
@@ -60,7 +66,24 @@ public static class AppCatalog
         {
             Marshal.ReleaseComObject(folder);
         }
-        return result;
+        return PlaceInFolders(result, targets);
+    }
+
+    private static List<AppEntry> PlaceInFolders(List<AppEntry> apps, Dictionary<string, string?> targets)
+    {
+        List<StartMenuShortcut> shortcuts;
+        try
+        {
+            shortcuts = StartMenuFolders.Scan();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+        {
+            return apps; // without the folders every app stays a top-level entry
+        }
+        Dictionary<string, string> folders = StartMenuFolders.Assign(
+            apps.Where(app => app.ShowInAppList).Select(app => (app.Id, app.Name, targets.GetValueOrDefault(app.Id))).ToList(),
+            shortcuts);
+        return apps.Select(app => folders.TryGetValue(app.Id, out string? folder) ? app with { Folder = folder } : app).ToList();
     }
 
     /// <summary>The app's icon at <paramref name="pixelSize"/>, or null when the shell has none.</summary>
@@ -87,7 +110,7 @@ public static class AppCatalog
 
     internal static string AppsFolderPath(string appId) => @"shell:AppsFolder\" + appId;
 
-    private static string? GetTarget(IShellItem item)
+    internal static string? GetTarget(IShellItem item)
     {
         try
         {

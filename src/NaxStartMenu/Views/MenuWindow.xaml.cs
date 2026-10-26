@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -44,7 +45,8 @@ public sealed partial class MenuWindow : Window
     private bool _unsavedTemporaryChanges;
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
-    private List<object> _allRows = [];
+    private ObservableCollection<object> _allRows = [];
+    private readonly HashSet<AppItem> _folderChildren = [];
     private DateTime _catalogLoadedAt = DateTime.MinValue;
     private bool _catalogLoading;
     private bool _visible;
@@ -59,6 +61,7 @@ public sealed partial class MenuWindow : Window
         ConfigureWindow();
 
         _layout = LoadLayout();
+        UpdateGlow();
         SearchBox.PlaceholderText = Loc.SearchPlaceholder;
         NoResultsText.Text = Loc.NoResults;
         BuildRail();
@@ -144,6 +147,7 @@ public sealed partial class MenuWindow : Window
     {
         RetryUnavailableLayout();
         UpdateStorageNotice();
+        UpdateGlow();
         PositionFor(trigger);
         _lastTrigger = trigger;
         _visible = true;
@@ -175,6 +179,7 @@ public sealed partial class MenuWindow : Window
         CancelDrag();
         AppWindow.Hide();
         SearchBox.Text = "";
+        CloseFolders();
         if (_allRows.Count > 0) AppList.ScrollIntoView(_allRows[0]);
         GroupScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
@@ -399,6 +404,8 @@ public sealed partial class MenuWindow : Window
         _catalogSnapshot = sorted;
         _sortedApps = sorted.Where(app => app.ShowInAppList).ToList();
         Log.Write($"The app list contains {_sortedApps.Count} applications. {sorted.Count - _sortedApps.Count} other shell entries are hidden.");
+        // Pinned icons first: every new list row below queues its own icon as it is created.
+        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
 
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (AppEntry app in sorted)
@@ -414,22 +421,28 @@ public sealed partial class MenuWindow : Window
             if (!present.Contains(item.Id)) item.IsMissing = true;
         }
 
+        // Apps in a Start Menu folder of their program show under one folder row, sorted in with the other apps.
+        var topRows = new List<(string Name, object Row)>();
+        topRows.AddRange(_sortedApps.Where(app => app.Folder is null).Select(app => (app.Name, (object)_items[app.Id])));
+        topRows.AddRange(_sortedApps.Where(app => app.Folder is not null)
+            .GroupBy(app => app.Folder!, StringComparer.CurrentCultureIgnoreCase)
+            .Select(folder => (folder.Key, (object)new FolderItem(folder.Key, folder.Select(app => _items[app.Id]).ToList()))));
         _allRows = [];
+        _folderChildren.Clear();
         string? header = null;
-        foreach (AppEntry app in _sortedApps)
+        foreach ((string name, object row) in AppSorting.SortByName(topRows, entry => entry.Name, _culture))
         {
-            string letter = AppSorting.HeaderOf(app.Name);
+            string letter = AppSorting.HeaderOf(name);
             if (letter != header)
             {
                 header = letter;
                 _allRows.Add(new HeaderItem(letter));
             }
-            _allRows.Add(_items[app.Id]);
+            _allRows.Add(row);
         }
         ApplySearch();
         if (_drag is null && _renaming is null) RenderGroups(); // names update through bindings; a drag or rename must keep its elements
 
-        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
         foreach (AppEntry app in _sortedApps) RequestIcon(_items[app.Id], urgent: false);
     }
 
@@ -437,7 +450,7 @@ public sealed partial class MenuWindow : Window
     {
         if (!_items.TryGetValue(id, out AppItem? item))
         {
-            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0 };
+            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0, TileBackground = ThemeBrush("TileBrush") };
             _items[id] = item;
             if (_sortedApps.Count > 0) RequestIcon(item, urgent: true);
         }
@@ -453,8 +466,24 @@ public sealed partial class MenuWindow : Window
         {
             IconPixels? pixels = AppCatalog.GetIcon(id, _iconPixels);
             if (pixels is null) return;
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => item.Icon = ToBitmap(pixels));
+            TileColor? color = IconColors.Dominant(pixels);
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                item.Icon = ToBitmap(pixels);
+                if (color is { } c) SetTileColor(item, c);
+            });
         }, urgent);
+    }
+
+    /// <summary>Tints a tile in its icon's color: a diagonal gradient with a faint edge, in the manner of Fluent cards.</summary>
+    private static void SetTileColor(AppItem item, TileColor color)
+    {
+        Windows.UI.Color With(byte alpha) => Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
+        var gradient = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
+        gradient.GradientStops.Add(new GradientStop { Color = With(0x80), Offset = 0 });
+        gradient.GradientStops.Add(new GradientStop { Color = With(0x38), Offset = 1 });
+        item.TileBackground = gradient;
+        item.TileBorder = new SolidColorBrush(With(0x59));
     }
 
     private static WriteableBitmap ToBitmap(IconPixels pixels)
@@ -473,26 +502,61 @@ public sealed partial class MenuWindow : Window
         SearchBox.KeyDown += OnSearchKeyDown;
         AppList.ItemClick += (_, e) =>
         {
-            if (e.ClickedItem is AppItem item && !_suppressTap) Launch(item, asAdministrator: false);
+            if (_suppressTap) return;
+            if (e.ClickedItem is AppItem item) Launch(item, asAdministrator: false);
+            else if (e.ClickedItem is FolderItem folder) ToggleFolder(folder);
         };
         AppList.ContainerContentChanging += (_, e) =>
         {
             bool header = e.Item is HeaderItem;
             e.ItemContainer.IsHitTestVisible = !header;
             e.ItemContainer.IsTabStop = !header;
+            // Apps of an open folder are indented under it; search results are not.
+            bool inFolder = e.Item is AppItem app && _folderChildren.Contains(app) && ReferenceEquals(AppList.ItemsSource, _allRows);
+            e.ItemContainer.Padding = new Thickness(inFolder ? 34 : 10, 0, 10, 0);
         };
         AppList.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter && AppList.SelectedItem is AppItem item)
-            {
-                Launch(item, asAdministrator: IsCtrlShiftDown());
-                e.Handled = true;
-            }
+            if (e.Key != VirtualKey.Enter) return;
+            if (AppList.SelectedItem is AppItem item) Launch(item, asAdministrator: IsCtrlShiftDown());
+            else if (AppList.SelectedItem is FolderItem folder) ToggleFolder(folder);
+            else return;
+            e.Handled = true;
         };
         AppList.RightTapped += OnAppListRightTapped;
         WireDragInput();
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
         GroupScroll.RightTapped += OnGroupAreaRightTapped;
+    }
+
+    private void ToggleFolder(FolderItem folder)
+    {
+        int index = _allRows.IndexOf(folder);
+        if (index < 0) return;
+        folder.IsExpanded = !folder.IsExpanded;
+        if (folder.IsExpanded)
+        {
+            for (int i = 0; i < folder.Apps.Count; i++)
+            {
+                _folderChildren.Add(folder.Apps[i]);
+                _allRows.Insert(index + 1 + i, folder.Apps[i]);
+            }
+            AppList.ScrollIntoView(folder.Apps[^1]);
+        }
+        else
+        {
+            foreach (AppItem app in folder.Apps)
+            {
+                _folderChildren.Remove(app);
+                _allRows.RemoveAt(index + 1);
+            }
+        }
+    }
+
+    /// <summary>Closes every open folder, so the list starts tidy the next time the menu opens.</summary>
+    private void CloseFolders()
+    {
+        foreach (FolderItem folder in _allRows.OfType<FolderItem>().Where(folder => folder.IsExpanded).ToList()) ToggleFolder(folder);
     }
 
     private void ApplySearch()
@@ -645,16 +709,16 @@ public sealed partial class MenuWindow : Window
 
     private void BuildRail()
     {
-        Rail.Children.Add(RailButton(Loc.Account, "", () => Open("ms-settings:yourinfo")));
-        Rail.Children.Add(RailButton(Loc.Documents, "", () => Open("shell:Personal")));
-        Rail.Children.Add(RailButton(Loc.Downloads, "", () => Open("shell:Downloads")));
-        Rail.Children.Add(RailButton(Loc.Music, "", () => Open("shell:My Music")));
-        Rail.Children.Add(RailButton(Loc.Pictures, "", () => Open("shell:My Pictures")));
-        Rail.Children.Add(RailButton(Loc.Videos, "", () => Open("shell:My Video")));
-        Rail.Children.Add(RailButton(Loc.Explorer, "", () => Open("explorer.exe")));
-        Rail.Children.Add(RailButton(Loc.Settings, "", () => Open("ms-settings:")));
+        Rail.Children.Add(RailButton(Loc.Account, "", 0xFF8AB4F8, () => Open("ms-settings:yourinfo")));
+        Rail.Children.Add(RailButton(Loc.Documents, "", 0xFF4FA3F7, () => Open("shell:Personal")));
+        Rail.Children.Add(RailButton(Loc.Downloads, "", 0xFF3CC68A, () => Open("shell:Downloads")));
+        Rail.Children.Add(RailButton(Loc.Music, "", 0xFFF2607E, () => Open("shell:My Music")));
+        Rail.Children.Add(RailButton(Loc.Pictures, "", 0xFFF5A623, () => Open("shell:My Pictures")));
+        Rail.Children.Add(RailButton(Loc.Videos, "", 0xFFAE7CF2, () => Open("shell:My Video")));
+        Rail.Children.Add(RailButton(Loc.Explorer, "", 0xFFF2C744, () => Open("explorer.exe")));
+        Rail.Children.Add(RailButton(Loc.Settings, "", 0xFF9AA9BC, () => Open("ms-settings:")));
 
-        Button power = RailButton(Loc.Power, "", null);
+        Button power = RailButton(Loc.Power, "", 0xFFF0625F, null);
         var flyout = new MenuFlyout { Placement = FlyoutPlacementMode.RightEdgeAlignedBottom };
         flyout.Items.Add(MenuItem(Loc.Lock, "", () => { HideMenu(); SystemActions.Lock(); }));
         flyout.Items.Add(MenuItem(Loc.SignOut, "", () => { HideMenu(); SystemActions.SignOut(); }));
@@ -672,7 +736,8 @@ public sealed partial class MenuWindow : Window
         }
     }
 
-    private static Button RailButton(string name, string glyph, Action? action)
+    /// <param name="color">The icon color as 0xAARRGGBB; each place has its own, so the rail reads at a glance.</param>
+    private static Button RailButton(string name, string glyph, uint color, Action? action)
     {
         var button = new Button
         {
@@ -681,12 +746,75 @@ public sealed partial class MenuWindow : Window
             Padding = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Content = new FontIcon { Glyph = glyph, FontSize = 16 },
+            CornerRadius = new CornerRadius(8),
+            Content = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 16,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(color >> 24), (byte)(color >> 16), (byte)(color >> 8), (byte)color)),
+            },
         };
         ToolTipService.SetToolTip(button, name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         if (action is not null) button.Click += (_, _) => action();
         return button;
+    }
+
+    // ---------------------------------------------------------------- accent glow
+
+    // Used instead of the accent color when that is too gray to give the menu any color (the default palette of the menu).
+    private static readonly Windows.UI.Color s_defaultGlowStart = Windows.UI.Color.FromArgb(255, 0x4F, 0x7B, 0xFF);
+    private static readonly Windows.UI.Color s_defaultGlowEnd = Windows.UI.Color.FromArgb(255, 0xB4, 0x5C, 0xF0);
+
+    // Group titles cycle through these, one color per group, in a dark and a light theme version.
+    private static readonly (uint Dark, uint Light)[] s_groupColors =
+    [
+        (0xFF7FB2FF, 0xFF1F5FCC), (0xFFFF8FB1, 0xFFC2185B), (0xFF7EE0B5, 0xFF1B7F55), (0xFFFFC46B, 0xFFB86E00),
+        (0xFFC39BFF, 0xFF6A3FC2), (0xFF6FD8F0, 0xFF0B7A93), (0xFFFF9D7A, 0xFFC0461F),
+    ];
+
+    private Windows.UI.Color? _glowAccent;
+
+    /// <summary>
+    /// Lays a soft two-color wash over the acrylic: strongest in the top left corner behind the list and in a second hue
+    /// in the bottom right corner, fading out towards the middle. It uses the Windows accent color when that is colorful
+    /// and a blue to violet pair when the accent is gray, and it follows accent changes. Letter headers take the first color.
+    /// </summary>
+    private void UpdateGlow()
+    {
+        var settings = new Windows.UI.ViewManagement.UISettings();
+        Windows.UI.Color accent = settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+        if (_glowAccent == accent) return;
+        _glowAccent = accent;
+        bool colorful = Saturation(accent) >= 0.35;
+        Windows.UI.Color start = colorful ? accent : s_defaultGlowStart;
+        Windows.UI.Color end = colorful ? settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2) : s_defaultGlowEnd;
+        Windows.UI.Color With(Windows.UI.Color color, byte alpha) => Windows.UI.Color.FromArgb(alpha, color.R, color.G, color.B);
+
+        var glow = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
+        glow.GradientStops.Add(new GradientStop { Color = With(start, 0x4A), Offset = 0 });
+        glow.GradientStops.Add(new GradientStop { Color = With(start, 0x00), Offset = 0.5 });
+        glow.GradientStops.Add(new GradientStop { Color = With(end, 0x00), Offset = 0.55 });
+        glow.GradientStops.Add(new GradientStop { Color = With(end, 0x38), Offset = 1 });
+        Glow.Background = glow;
+
+        bool light = Root.ActualTheme == ElementTheme.Light;
+        ((SolidColorBrush)Application.Current.Resources["HighlightTextBrush"]).Color = colorful
+            ? settings.GetColorValue(light ? Windows.UI.ViewManagement.UIColorType.AccentDark2 : Windows.UI.ViewManagement.UIColorType.AccentLight2)
+            : light ? Windows.UI.Color.FromArgb(255, 0x1F, 0x5F, 0xCC) : Windows.UI.Color.FromArgb(255, 0x9D, 0xB8, 0xFF);
+
+        static double Saturation(Windows.UI.Color color)
+        {
+            double max = Math.Max(color.R, Math.Max(color.G, color.B)), min = Math.Min(color.R, Math.Min(color.G, color.B));
+            return max == 0 ? 0 : (max - min) / max;
+        }
+    }
+
+    private Brush GroupTitleBrush(int index)
+    {
+        (uint dark, uint light) = s_groupColors[index % s_groupColors.Length];
+        uint color = Root.ActualTheme == ElementTheme.Light ? light : dark;
+        return new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(color >> 24), (byte)(color >> 16), (byte)(color >> 8), (byte)color));
     }
 
     // ---------------------------------------------------------------- group area background menu

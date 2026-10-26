@@ -18,10 +18,51 @@
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
                 </Grid>
             </DataTemplate>
-            <DataTemplate x:Key="HeaderTemplate" x:DataType="local:HeaderItem">
-                <TextBlock Margin="0,10,0,2" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Letter}" />
+            <DataTemplate x:Key="FolderTemplate" x:DataType="local:FolderItem">
+                <Grid Height="36" ColumnSpacing="12" Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- The folder's first four app icons, like a Windows Start folder. -->
+                    <Grid
+                        Width="24"
+                        Height="24"
+                        Padding="2"
+                        Background="{ThemeResource FolderIconBrush}"
+                        ColumnSpacing="2"
+                        CornerRadius="5"
+                        RowSpacing="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Image Source="{x:Bind App0.Icon, Mode=OneWay}" />
+                        <Image Grid.Column="1" Source="{x:Bind App1.Icon, Mode=OneWay}" />
+                        <Image Grid.Row="1" Source="{x:Bind App2.Icon, Mode=OneWay}" />
+                        <Image Grid.Row="1" Grid.Column="1" Source="{x:Bind App3.Icon, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                    <FontIcon
+                        Grid.Column="2"
+                        FontSize="10"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="{x:Bind Chevron, Mode=OneWay}" />
+                </Grid>
             </DataTemplate>
-            <local:AppListTemplateSelector x:Key="RowSelector" AppTemplate="{StaticResource AppTemplate}" HeaderTemplate="{StaticResource HeaderTemplate}" />
+            <DataTemplate x:Key="HeaderTemplate" x:DataType="local:HeaderItem">
+                <TextBlock Margin="0,10,0,2" FontWeight="SemiBold" Foreground="{StaticResource HighlightTextBrush}" Text="{x:Bind Letter}" />
+            </DataTemplate>
+            <local:AppListTemplateSelector
+                x:Key="RowSelector"
+                AppTemplate="{StaticResource AppTemplate}"
+                FolderTemplate="{StaticResource FolderTemplate}"
+                HeaderTemplate="{StaticResource HeaderTemplate}" />
             <Style x:Key="RowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Padding" Value="10,0" />
@@ -35,6 +76,9 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
+        <!-- A soft glow in the Windows accent color over the acrylic; set in code because it follows the accent. -->
+        <Grid x:Name="Glow" Grid.ColumnSpan="3" IsHitTestVisible="False" />
+
         <StackPanel x:Name="Rail" Margin="4,8,4,10" VerticalAlignment="Bottom" Spacing="2" />
 
         <Grid Grid.Column="1" Margin="4,14,8,10" RowSpacing="8">
@@ -42,7 +86,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <TextBox x:Name="SearchBox" />
+            <TextBox x:Name="SearchBox" CornerRadius="16" Padding="14,6,10,6" />
             <ListView
                 x:Name="AppList"
                 Grid.Row="1"

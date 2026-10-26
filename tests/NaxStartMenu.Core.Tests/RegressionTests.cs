@@ -267,6 +267,83 @@ internal static class RegressionTests
             Check(AppVisibility.IsApplication("Microsoft.Windows.AdministrativeTools", "Windows-Tools", null), "Windows Tools must remain available.");
             Check(AppVisibility.IsApplication("Microsoft.Windows.Shell.RunDialog", "Ausführen", null), "The Run dialog must remain available.");
         }));
+        tests.Add(("RegressionTests.cs", "program_helpers_are_grouped_into_their_start_menu_folder", "Git Bash, Git CMD and Git GUI from the Git Start Menu folder end up in one Git folder, while a top-level app stays a plain entry.", () =>
+        {
+            var shortcuts = new List<StartMenuShortcut>
+            {
+                new("Git Bash", @"C:\Program Files\Git\git-bash.exe", "Git", "Git"),
+                new("Git CMD", @"C:\Program Files\Git\git-cmd.exe", "Git", "Git"),
+                new("Git GUI", @"C:\Program Files\Git\cmd\git-gui.exe", "Git", "Git"),
+                new("Firefox", @"C:\Program Files\Mozilla Firefox\firefox.exe", "", ""),
+            };
+            Dictionary<string, string> folders = StartMenuFolders.Assign(
+            [
+                ("bash", "Git Bash", @"C:\Program Files\Git\git-bash.exe"),
+                ("cmd", "Git CMD", @"C:\Program Files\Git\git-cmd.exe"),
+                ("gui", "Git GUI", @"C:\Program Files\Git\cmd\git-gui.exe"),
+                ("firefox", "Firefox", @"C:\Program Files\Mozilla Firefox\firefox.exe"),
+            ], shortcuts);
+            Check(folders.GetValueOrDefault("bash") == "Git" && folders.GetValueOrDefault("cmd") == "Git" && folders.GetValueOrDefault("gui") == "Git", "All three Git shortcuts must share the Git folder.");
+            Check(!folders.ContainsKey("firefox"), "A top-level shortcut must stay a plain app entry.");
+        }));
+        tests.Add(("RegressionTests.cs", "single_app_folder_and_packaged_apps_stay_plain_entries", "An app alone in its Start Menu folder (Kodi next to its uninstaller) and a packaged app whose name matches a shortcut are not put into folders.", () =>
+        {
+            var shortcuts = new List<StartMenuShortcut>
+            {
+                new("Kodi", @"C:\Program Files\Kodi\kodi.exe", "Kodi", "Kodi"),
+                new("Uninstall Kodi", @"C:\Program Files\Kodi\uninstall.exe", "Kodi", "Kodi"),
+                new("Terminal", @"C:\Tools\terminal.exe", "Tools", "Tools"),
+                new("Other tool", @"C:\Tools\other.exe", "Tools", "Tools"),
+            };
+            Dictionary<string, string> folders = StartMenuFolders.Assign(
+            [
+                ("kodi", "Kodi", @"C:\Program Files\Kodi\kodi.exe"),
+                ("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal", null),
+                ("other", "Other tool", @"C:\Tools\other.exe"),
+            ], shortcuts);
+            Check(folders.Count == 0, "No app may be put into a folder: " + string.Join(", ", folders.Keys));
+        }));
+        tests.Add(("RegressionTests.cs", "same_named_shortcuts_are_told_apart_by_target", "Two shortcuts called Inno Setup Compiler in different folders are matched to the right one by their target, and an unresolvable name stays a plain entry.", () =>
+        {
+            var shortcuts = new List<StartMenuShortcut>
+            {
+                new("Inno Setup Compiler", @"C:\Old\Inno Setup 6\Compil32.exe", "Inno Setup 6", "Inno Setup 6"),
+                new("Inno Setup Docs", @"C:\Old\Inno Setup 6\docs.exe", "Inno Setup 6", "Inno Setup 6"),
+                new("Inno Setup Compiler", @"C:\New\Inno Setup 7\Compil32.exe", "Inno Setup 7", "Inno Setup 7"),
+                new("Inno Setup Docs 7", @"C:\New\Inno Setup 7\docs.exe", "Inno Setup 7", "Inno Setup 7"),
+                new("Tool", @"C:\A\tool.exe", "A", "A"),
+                new("Tool", @"C:\B\tool.exe", "B", "B"),
+            };
+            Dictionary<string, string> folders = StartMenuFolders.Assign(
+            [
+                ("compiler", "Inno Setup Compiler", @"C:\New\Inno Setup 7\Compil32.exe"),
+                ("docs7", "Inno Setup Docs 7", @"C:\New\Inno Setup 7\docs.exe"),
+                ("tool", "Tool", null),
+            ], shortcuts);
+            Check(folders.GetValueOrDefault("compiler") == "Inno Setup 7", "The compiler must be matched to the Inno Setup 7 folder by its target.");
+            Check(!folders.ContainsKey("tool"), "A name that two folders share without a matching target must stay a plain entry.");
+        }));
+        tests.Add(("RegressionTests.cs", "tile_color_follows_icon_and_gray_icons_stay_neutral", "A mostly green icon gets a green tile color, and a gray icon gets no color, so its tile keeps the neutral look.", () =>
+        {
+            TileColor? green = IconColors.Dominant(SolidIcon(0x1D, 0xB9, 0x54));
+            Check(green is { } g && g.G > g.R + 60 && g.G > g.B + 60, $"A green icon must give a green tile: {green}.");
+            Check(IconColors.Dominant(SolidIcon(0x80, 0x80, 0x80)) is null, "A gray icon must not get a tile color.");
+            Check(IconColors.Dominant(new IconPixels(4, 4, new byte[64])) is null, "A fully transparent icon must not get a tile color.");
+        }));
+    }
+
+    /// <summary>An opaque 8 by 8 icon in one color.</summary>
+    private static IconPixels SolidIcon(byte r, byte g, byte b)
+    {
+        var pixels = new byte[8 * 8 * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = b;
+            pixels[i + 1] = g;
+            pixels[i + 2] = r;
+            pixels[i + 3] = 255;
+        }
+        return new IconPixels(8, 8, pixels);
     }
 
     private static StartLayout Layout(string groupName, params string[] tiles)

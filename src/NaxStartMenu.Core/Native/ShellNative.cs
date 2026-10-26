@@ -83,6 +83,10 @@ internal static class ShellNative
     [DllImport("shell32.dll", ExactSpelling = true)]
     public static extern int SHGetKnownFolderItem(in Guid folderId, uint flags, IntPtr token, in Guid interfaceId, out IShellItem item);
 
+    /// <summary>Resolves an "@dll,-id" resource reference, as desktop.ini files use for localized names.</summary>
+    [DllImport("shlwapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    public static extern int SHLoadIndirectString(string source, [Out] char[] output, uint outputLength, IntPtr reserved);
+
     [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     public static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext, in Guid interfaceId, out IShellItem item);
 

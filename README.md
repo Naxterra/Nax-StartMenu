@@ -3,7 +3,8 @@
 A fast Start menu for Windows 11, built as a replacement for Start11. It keeps Start11's Windows 10 style layout (icon rail, A to Z app list, columns of tile groups) and fixes what was wrong with it:
 
 - **Opens instantly.** The menu window is created once and only shown and hidden afterwards. The log measures 5 to 30 ms from key press to first frame.
-- **Strict A to Z app list** with letter headers and search while typing. It shows the applications from the Windows "All apps" source (shell:AppsFolder) and leaves out help files, websites, uninstallers, broken shortcuts and Windows management consoles.
+- **Strict A to Z app list** with letter headers and search while typing. It shows the applications from the Windows "All apps" source (shell:AppsFolder) and leaves out help files, websites, uninstallers, broken shortcuts and Windows management consoles. When a program's Start Menu folder holds several shortcuts (Git, Java, Python, Visual Studio and so on), the list shows that folder as one entry that opens with a click, like the Windows list does, so the list holds the installed programs rather than every helper they brought along. Search still finds every app, including those inside folders.
+- **Colorful tiles.** Each tile takes the main color of its app's icon, group names have their own colors, and a soft glow in the Windows accent color (or blue and violet when the accent is gray) lies over the acrylic background.
 - **Predictable drag and drop.** The pinned area has two columns of groups, and every group is an ordered list shown three tiles per row. While a tile is dragged, a placeholder shows exactly where it lands, and only the tiles after it in that group move one cell. Other groups never change. Groups can be dragged between and within columns, and dropping on the new-group zone creates a group.
 
 ## How it works

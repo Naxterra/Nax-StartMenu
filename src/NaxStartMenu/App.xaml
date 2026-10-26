@@ -8,16 +8,22 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- Letter headers in the app list; the menu sets the color from the accent or its own palette. -->
+            <SolidColorBrush x:Key="HighlightTextBrush" Color="#9DB8FF" />
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="TileBrush" Color="#22FFFFFF" />
                     <SolidColorBrush x:Key="TileHoverBrush" Color="#3AFFFFFF" />
                     <SolidColorBrush x:Key="DropZoneBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="FolderIconBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="TileHoverOverlayBrush" Color="#1FFFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="TileBrush" Color="#14000000" />
                     <SolidColorBrush x:Key="TileHoverBrush" Color="#26000000" />
                     <SolidColorBrush x:Key="DropZoneBrush" Color="#0A000000" />
+                    <SolidColorBrush x:Key="FolderIconBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="TileHoverOverlayBrush" Color="#33FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

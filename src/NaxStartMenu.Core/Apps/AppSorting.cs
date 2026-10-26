@@ -8,15 +8,17 @@ public static class AppSorting
 {
     public const string OtherHeader = "#";
 
-    public static List<AppEntry> Sort(IEnumerable<AppEntry> apps, CultureInfo culture)
+    public static List<AppEntry> Sort(IEnumerable<AppEntry> apps, CultureInfo culture) =>
+        SortByName(apps, app => app.Name, culture).ThenBy(app => app.Id, StringComparer.Ordinal).ToList();
+
+    /// <summary>The list order for anything with a name, such as apps and folders mixed in one list.</summary>
+    public static IOrderedEnumerable<T> SortByName<T>(IEnumerable<T> items, Func<T, string> name, CultureInfo culture)
     {
         StringComparer comparer = StringComparer.Create(culture, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
         // "#" entries (digits, symbols) come first, like in the Windows list; then A to Z.
-        return apps
-            .OrderBy(app => HeaderOf(app.Name) == OtherHeader ? 0 : 1)
-            .ThenBy(app => app.Name, comparer)
-            .ThenBy(app => app.Id, StringComparer.Ordinal)
-            .ToList();
+        return items
+            .OrderBy(item => HeaderOf(name(item)) == OtherHeader ? 0 : 1)
+            .ThenBy(name, comparer);
     }
 
     /// <summary>The letter header for a name: its first letter without accents (Ä under A), or "#".</summary>

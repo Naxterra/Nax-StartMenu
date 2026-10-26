@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- The app list now groups a program's helper shortcuts the way the Windows list does. When a program's Start Menu folder holds several apps (for example Git Bash, Git CMD and Git GUI), the list shows one "Git" folder that opens and closes with a click or Enter, and it closes again when the menu closes. A program alone in its folder stays a plain entry, and search still finds every app.
+- Tiles now carry the main color of their app's icon as a soft gradient with a thin edge, and gray icons keep the neutral tile. Group names have their own colors, letter headers and the left rail icons are colored, the search box is rounded, and a two-color glow lies over the acrylic background. The glow uses the Windows accent color when it is colorful and blue and violet when it is gray.
+- Pinned tiles now get their icons first after the app list loads.
+
 ## 0.1.1
 
 - The keyboard and mouse hooks now recover independently through regular renewal, including after long Windows uptime.

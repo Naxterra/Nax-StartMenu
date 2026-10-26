@@ -137,6 +137,7 @@ public sealed partial class MenuWindow
     {
         var view = new GroupView(group, column);
         view.Title.Text = group.Name;
+        view.Title.Foreground = GroupTitleBrush(_groupViews.Count);
         view.Header.Children.Add(view.Title);
         view.Header.PointerPressed += (_, e) =>
         {
@@ -194,22 +195,25 @@ public sealed partial class MenuWindow
             Margin = new Thickness(7, 0, 7, 5),
         };
         label.SetBinding(TextBlock.TextProperty, new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.Name)) });
-        var tile = new Grid { Width = TileSize, Height = TileSize, CornerRadius = new CornerRadius(4), Background = background, Tag = item };
+        var tile = new Grid { Width = TileSize, Height = TileSize, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Tag = item };
+        tile.SetBinding(Panel.BackgroundProperty, new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.TileBackground)), FallbackValue = background, TargetNullValue = background });
+        tile.SetBinding(Grid.BorderBrushProperty, new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.TileBorder)) });
+        // Hover lightens the tile through this layer, so the bound color background stays in place.
+        var hover = new Border { Background = ThemeBrush("TileHoverOverlayBrush"), Opacity = 0, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(100) } };
+        tile.Children.Add(hover);
         tile.Children.Add(icon);
         tile.Children.Add(label);
+        tile.PointerEntered += (_, _) => hover.Opacity = 1;
+        tile.PointerExited += (_, _) => hover.Opacity = 0;
         return tile;
     }
 
     private FrameworkElement CreateTile(AppItem item, TileGroup group, int index)
     {
-        Brush normal = ThemeBrush("TileBrush");
-        Brush hover = ThemeBrush("TileHoverBrush");
-        Grid tile = CreateTileVisual(item, normal);
+        Grid tile = CreateTileVisual(item, ThemeBrush("TileBrush"));
         ToolTipService.SetToolTip(tile, item.IsMissing ? $"{item.Name} ({Loc.MissingApp})" : item.Name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, item.Name);
 
-        tile.PointerEntered += (_, _) => tile.Background = hover;
-        tile.PointerExited += (_, _) => tile.Background = normal;
         tile.PointerPressed += (_, e) =>
         {
             Point offset = e.GetCurrentPoint(tile).Position;
