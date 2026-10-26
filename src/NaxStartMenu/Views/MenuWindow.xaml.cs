@@ -41,6 +41,7 @@ public sealed partial class MenuWindow : Window
 
     private StartLayout _layout;
     private List<AppEntry> _sortedApps = [];
+    private List<AppEntry> _catalogSnapshot = [];
     private List<object> _allRows = [];
     private DateTime _catalogLoadedAt = DateTime.MinValue;
     private bool _catalogLoading;
@@ -81,7 +82,12 @@ public sealed partial class MenuWindow : Window
         presenter.IsAlwaysOnTop = true;
         presenter.SetBorderAndTitleBar(true, false);
         AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
+#if DEBUG
+        bool automationWindow = Environment.GetEnvironmentVariable("NAXSTART_UI_TEST") == "1";
+#else
+        const bool automationWindow = false;
+#endif
+        AppWindow.IsShownInSwitchers = automationWindow;
         AppWindow.Closing += (_, e) =>
         {
             e.Cancel = true; // Alt+F4 only hides the menu
@@ -89,7 +95,7 @@ public sealed partial class MenuWindow : Window
         };
 
         nint exStyle = GetWindowLongPtr(_hwnd, GwlExStyle);
-        SetWindowLongPtr(_hwnd, GwlExStyle, (exStyle | WsExToolWindow) & ~WsExAppWindow);
+        SetWindowLongPtr(_hwnd, GwlExStyle, automationWindow ? (exStyle | WsExAppWindow) & ~WsExToolWindow : (exStyle | WsExToolWindow) & ~WsExAppWindow);
         int on = 1;
         DwmSetWindowAttribute(_hwnd, DwmwaTransitionsForceDisabled, ref on, sizeof(int));
         int round = DwmwcpRound;
@@ -269,6 +275,7 @@ public sealed partial class MenuWindow : Window
     private StartLayout LoadLayout()
     {
         StartLayout? layout = _store.Load();
+        if (_store.RecoveryBackupPath is { } backup) Log.Write($"The damaged layout was preserved at {backup}.");
         if (layout is not null)
         {
             Log.Write("Loaded layout: " + Describe(layout));
@@ -308,7 +315,7 @@ public sealed partial class MenuWindow : Window
             List<AppEntry> apps;
             try
             {
-                apps = AppCatalog.Enumerate();
+                apps = AppCatalog.Enumerate(includeHidden: true);
             }
             catch (Exception ex)
             {
@@ -325,13 +332,16 @@ public sealed partial class MenuWindow : Window
         if (apps.Count == 0) return;
         _catalogLoadedAt = DateTime.UtcNow;
         List<AppEntry> sorted = AppSorting.Sort(apps, _culture);
-        if (sorted.SequenceEqual(_sortedApps)) return;
-        _sortedApps = sorted;
+        if (sorted.SequenceEqual(_catalogSnapshot)) return;
+        _catalogSnapshot = sorted;
+        _sortedApps = sorted.Where(app => app.ShowInAppList).ToList();
+        Log.Write($"The app list contains {_sortedApps.Count} applications. {sorted.Count - _sortedApps.Count} other shell entries are hidden.");
 
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (AppEntry app in sorted)
         {
             present.Add(app.Id);
+            if (!app.ShowInAppList && !_items.ContainsKey(app.Id)) continue;
             AppItem item = GetItem(app.Id);
             item.Name = app.Name;
             item.IsMissing = false;
@@ -343,7 +353,7 @@ public sealed partial class MenuWindow : Window
 
         _allRows = [];
         string? header = null;
-        foreach (AppEntry app in sorted)
+        foreach (AppEntry app in _sortedApps)
         {
             string letter = AppSorting.HeaderOf(app.Name);
             if (letter != header)
@@ -357,7 +367,7 @@ public sealed partial class MenuWindow : Window
         if (_drag is null) RenderGroups(); // names update through bindings; a drag must keep its elements
 
         foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
-        foreach (AppEntry app in sorted) RequestIcon(_items[app.Id], urgent: false);
+        foreach (AppEntry app in _sortedApps) RequestIcon(_items[app.Id], urgent: false);
     }
 
     private AppItem GetItem(string id)
@@ -462,7 +472,7 @@ public sealed partial class MenuWindow : Window
 
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Escape || _renaming is not null) return;
+        if (e.Handled || e.Key != VirtualKey.Escape || _renaming is not null) return;
         if (_drag is not null)
         {
             CancelDrag();
@@ -644,11 +654,10 @@ public sealed partial class MenuWindow : Window
         // The sign-in task can only be changed with administrator rights, i.e. from the elevated (installed) menu.
         if (AppLauncher.IsElevated)
         {
-            var autostart = new ToggleMenuFlyoutItem { Text = Loc.StartWithWindows, IsChecked = StartupTask.IsRegistered() };
+            var autostart = new ToggleMenuFlyoutItem { Text = Loc.StartWithWindows, IsChecked = StartupTask.IsAutostartEnabled() };
             autostart.Click += (_, _) =>
             {
-                if (autostart.IsChecked) StartupTask.Register(Environment.ProcessPath!);
-                else StartupTask.Unregister();
+                if (!StartupTask.SetAutostart(autostart.IsChecked)) autostart.IsChecked = !autostart.IsChecked;
             };
             flyout.Items.Add(autostart);
         }

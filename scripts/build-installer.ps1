@@ -18,7 +18,12 @@ if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+\.(\d+))?') { throw 
 $numericVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$(if ($Matches[4]) { $Matches[4] } else { 0 })"
 
 $publishDir = Join-Path $artifacts "NaxStartMenu-v$version-win-x64"
-if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
+if (Test-Path -LiteralPath $publishDir) {
+    $resolvedPublishDir = [System.IO.Path]::GetFullPath($publishDir)
+    $artifactRoot = [System.IO.Path]::GetFullPath($artifacts).TrimEnd('\') + '\'
+    if (-not $resolvedPublishDir.StartsWith($artifactRoot, [System.StringComparison]::OrdinalIgnoreCase)) { throw "The publish directory must be inside $artifactRoot." }
+    Remove-Item -LiteralPath $resolvedPublishDir -Recurse -Force
+}
 & dotnet publish $project -c Release -r win-x64 -p:Platform=x64 --self-contained false -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 

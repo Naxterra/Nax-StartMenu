@@ -247,13 +247,12 @@ public sealed partial class MenuWindow
     /// <summary>Puts the tiles of a group into grid cells, with the drag placeholder if one is active.</summary>
     private void ArrangeGroup(GroupView view)
     {
-        TileSource? source = (_drag as TileDrag)?.Source;
-        bool sourceHere = source?.GroupId == view.Group.Id;
+        int sourceIndex = _drag is TileDrag tileDrag ? StartLayout.PreviewSourceIndex(view.Group, tileDrag.AppId, tileDrag.Source) : -1;
         var order = new List<FrameworkElement>();
         for (int i = 0; i < view.TileElements.Count; i++)
         {
             FrameworkElement tile = view.TileElements[i];
-            bool isSource = sourceHere && source!.Value.Index == i;
+            bool isSource = sourceIndex == i;
             if (isSource && view.PreviewIndex is not null)
             {
                 tile.Visibility = Visibility.Collapsed; // its new place is the placeholder
@@ -389,17 +388,18 @@ public sealed partial class MenuWindow
     private void UpdateTarget(Point position)
     {
         DropTarget? target = null;
-        ColumnView? zone = _columnViews.FirstOrDefault(column => BoundsInRoot(column.DropZone).Contains(position));
+        bool inside = BoundsInRoot(Root).Contains(position) && BoundsInRoot(GroupScroll).Contains(position);
+        ColumnView? zone = inside ? _columnViews.FirstOrDefault(column => BoundsInRoot(column.DropZone).Contains(position)) : null;
         if (zone is not null)
         {
             target = new NewGroupTarget(zone);
         }
-        else if (_drag is TileDrag)
+        else if (inside && _drag is TileDrag)
         {
             GroupView? view = _groupViews.FirstOrDefault(v => BoundsInRoot(v.Root).Contains(position));
             if (view is not null) target = new GroupTarget(view);
         }
-        else if (_drag is GroupDrag)
+        else if (inside && _drag is GroupDrag)
         {
             ColumnView? column = _columnViews.FirstOrDefault(c =>
             {
@@ -433,7 +433,8 @@ public sealed partial class MenuWindow
         Point point = Root.TransformToVisual(view.Tiles).TransformPoint(position);
         int column = Math.Clamp((int)Math.Floor(point.X / (TileSize + TileGap)), 0, TilesPerRow - 1);
         int row = Math.Max(0, (int)Math.Floor(point.Y / (TileSize + TileGap)));
-        int count = view.Group.Tiles.Count - ((_drag as TileDrag)?.Source?.GroupId == view.Group.Id ? 1 : 0);
+        int existing = _drag is TileDrag tile ? StartLayout.PreviewSourceIndex(view.Group, tile.AppId, tile.Source) : -1;
+        int count = view.Group.Tiles.Count - (existing >= 0 ? 1 : 0);
         return Math.Clamp(row * TilesPerRow + column, 0, count);
     }
 
@@ -469,9 +470,7 @@ public sealed partial class MenuWindow
             case (TileDrag tile, GroupTarget { View: var view }):
             {
                 int index = view.PreviewIndex ?? view.Group.Tiles.Count;
-                // The preview counts cells without the dragged tile; PlaceTile counts positions before it is taken out.
-                if (tile.Source is { } source && source.GroupId == view.Group.Id && source.Index <= index) index++;
-                Apply(() => _layout.PlaceTile(tile.AppId, view.Group.Id, index, tile.Source));
+                Apply(() => _layout.PlaceTileAtCell(tile.AppId, view.Group.Id, index, tile.Source));
                 break;
             }
             case (TileDrag tile, NewGroupTarget { Column: var column }):

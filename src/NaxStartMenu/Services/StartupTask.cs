@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32;
+using NaxStartMenu.Core.Input;
 
 namespace NaxStartMenu.Services;
 
@@ -22,13 +23,22 @@ internal static class StartupTask
 
     public static bool IsRegistered() => RunSchtasks($"/query /tn \"{TaskName}\"") == 0;
 
+    public static bool IsAutostartEnabled() => TryReadXml(out string xml) && StartupTaskDefinition.StartsAtLogon(xml);
+
+    public static bool SetAutostart(bool enabled)
+    {
+        if (!TryReadXml(out string xml)) return Register(Environment.ProcessPath!, enabled) == 0;
+        return RegisterXml(StartupTaskDefinition.SetStartsAtLogon(xml, enabled)) == 0;
+    }
+
     /// <summary>Starts the task (the elevated copy) from a normal process. Returns false when that is not possible.</summary>
     public static bool Run() => RunSchtasks($"/run /tn \"{TaskName}\"") == 0;
 
     /// <summary>Needs administrator rights.</summary>
-    public static int Register(string exePath)
+    public static int Register(string exePath, bool? autostart = null)
     {
-        WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        bool startAtLogon = autostart ?? (!TryReadXml(out string previous) || StartupTaskDefinition.StartsAtLogon(previous));
         string xml = $"""
             <?xml version="1.0" encoding="UTF-16"?>
             <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -38,7 +48,7 @@ internal static class StartupTask
               </RegistrationInfo>
               <Triggers>
                 <LogonTrigger>
-                  <Enabled>true</Enabled>
+                  <Enabled>{(startAtLogon ? "true" : "false")}</Enabled>
                   <UserId>{SecurityElement.Escape(identity.Name)}</UserId>
                 </LogonTrigger>
               </Triggers>
@@ -74,13 +84,20 @@ internal static class StartupTask
               </Actions>
             </Task>
             """;
-        string file = Path.Combine(Path.GetTempPath(), $"Nax-StartMenu-task-{Environment.ProcessId}.xml");
+        int code = RegisterXml(xml);
+        if (code == 0) RemoveLegacyRunEntry();
+        return code;
+    }
+
+    private static bool TryReadXml(out string xml) => RunSchtasks($"/query /tn \"{TaskName}\" /xml", out xml) == 0;
+
+    private static int RegisterXml(string xml)
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"Nax-StartMenu-task-{Guid.NewGuid():N}.xml");
         File.WriteAllText(file, xml, System.Text.Encoding.Unicode);
         try
         {
-            int code = RunSchtasks($"/create /tn \"{TaskName}\" /xml \"{file}\" /f");
-            if (code == 0) RemoveLegacyRunEntry();
-            return code;
+            return RunSchtasks($"/create /tn \"{TaskName}\" /xml \"{file}\" /f");
         }
         finally
         {
@@ -99,8 +116,11 @@ internal static class StartupTask
     }
 
     private static int RunSchtasks(string arguments)
+        => RunSchtasks(arguments, out _);
+
+    private static int RunSchtasks(string arguments, out string output)
     {
-        var info = new ProcessStartInfo("schtasks.exe", arguments)
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), arguments)
         {
             CreateNoWindow = true,
             UseShellExecute = false,
@@ -108,10 +128,12 @@ internal static class StartupTask
             RedirectStandardError = true,
         };
         using Process process = Process.Start(info)!;
-        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
+        string errorText = error.GetAwaiter().GetResult();
         if (process.ExitCode != 0 && !arguments.StartsWith("/query", StringComparison.Ordinal))
-            Log.Write($"schtasks {arguments} failed ({process.ExitCode}): {output.Trim()}");
+            Log.Write($"schtasks {arguments} failed ({process.ExitCode}): {errorText.Trim()} {output.Trim()}");
         return process.ExitCode;
     }
 }

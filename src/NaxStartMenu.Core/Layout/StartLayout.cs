@@ -32,6 +32,24 @@ public sealed class StartLayout
 
     public bool IsPinned(string appId) => AllGroups.Any(group => group.Tiles.Contains(appId));
 
+    /// <summary>Returns the tile replaced by a drag preview, including an app dragged from the list again.</summary>
+    public static int PreviewSourceIndex(TileGroup group, string appId, TileSource? source)
+    {
+        if (source is { } from) return from.GroupId == group.Id ? from.Index : -1;
+        return group.Tiles.IndexOf(appId);
+    }
+
+    /// <summary>Places a tile in the displayed cell after removing the tile that its placeholder replaces.</summary>
+    public void PlaceTileAtCell(string appId, string targetGroupId, int cellIndex, TileSource? source = null)
+    {
+        TileGroup target = FindGroup(targetGroupId) ?? throw new ArgumentException("Unknown group.", nameof(targetGroupId));
+        int existing = PreviewSourceIndex(target, appId, source);
+        int count = target.Tiles.Count - (existing >= 0 ? 1 : 0);
+        int index = Math.Clamp(cellIndex, 0, count);
+        if (existing >= 0 && existing <= index) index++;
+        PlaceTile(appId, targetGroupId, index, source);
+    }
+
     /// <summary>
     /// Places <paramref name="appId"/> at <paramref name="targetIndex"/> in the target group. When the tile comes from a
     /// group (a move), it is taken out there first. When it comes from the app list and is already in the target group,

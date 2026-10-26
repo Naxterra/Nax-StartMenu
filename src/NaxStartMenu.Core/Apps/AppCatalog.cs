@@ -5,19 +5,21 @@ namespace NaxStartMenu.Core.Apps;
 
 /// <param name="Id">The AppsFolder parsing name: an AppUserModelID or a (known-folder) path. Start11 stores the same.</param>
 /// <param name="Name">The localized display name, as the Windows "All apps" list shows it.</param>
-public sealed record AppEntry(string Id, string Name);
+public sealed record AppEntry(string Id, string Name, bool ShowInAppList = true);
 
 /// <summary>A 32-bit premultiplied BGRA image, top-down.</summary>
 public sealed record IconPixels(int Width, int Height, byte[] Bgra);
 
 /// <summary>
-/// Reads the shell's Applications folder (shell:AppsFolder), the same source as the Windows "All apps" list. Both
-/// desktop shortcuts and packaged apps appear there with one id format, so launching and pinning need no special cases.
+/// Reads desktop shortcuts and packaged applications from the shell's Applications folder. The folder also contains
+/// documents and system utilities, so the app list filters those entries while existing pins can still resolve them.
 /// Call from an STA thread.
 /// </summary>
 public static class AppCatalog
 {
-    public static List<AppEntry> Enumerate()
+    private static readonly PropertyKey s_targetPath = new(new Guid("b9b4b3fc-2b51-4a42-b5d8-324146afcf25"), 2);
+
+    public static List<AppEntry> Enumerate(bool includeHidden = false)
     {
         var result = new List<AppEntry>();
         Marshal.ThrowExceptionForHR(ShellNative.SHGetKnownFolderItem(ShellNative.FolderIdAppsFolder, 0, IntPtr.Zero, ShellNative.IidShellItem, out IShellItem folder));
@@ -36,7 +38,12 @@ public static class AppCatalog
                     {
                         string? id = GetName(item, ShellNative.SigdnParentRelativeParsing);
                         string? name = GetName(item, ShellNative.SigdnNormalDisplay);
-                        if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(name)) result.Add(new AppEntry(id, name));
+                        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
+                        string? target = GetTarget(item);
+                        bool visible = AppVisibility.IsApplication(id, name, target);
+                        if (visible && target is not null && Path.IsPathFullyQualified(target))
+                            visible = File.Exists(Environment.ExpandEnvironmentVariables(target));
+                        if (includeHidden || visible) result.Add(new AppEntry(id, name, visible));
                     }
                     finally
                     {
@@ -79,6 +86,18 @@ public static class AppCatalog
     }
 
     internal static string AppsFolderPath(string appId) => @"shell:AppsFolder\" + appId;
+
+    private static string? GetTarget(IShellItem item)
+    {
+        try
+        {
+            return item is IShellItem2 properties && properties.GetString(s_targetPath, out IntPtr text) == 0 ? ShellNative.TakeString(text) : null;
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+    }
 
     private static string? GetName(IShellItem item, uint form)
     {

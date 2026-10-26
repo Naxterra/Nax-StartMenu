@@ -12,6 +12,7 @@ public static class Program
     private const string SingleInstanceMutexName = @"Local\Naxterra.NaxStartMenu.SingleInstance";
     internal const string ShowEventName = @"Local\Naxterra.NaxStartMenu.Show";
     internal const string ExitEventName = @"Local\Naxterra.NaxStartMenu.Exit";
+    internal const string ReadyEventName = @"Local\Naxterra.NaxStartMenu.Ready";
     internal const string ShowArgument = "--show";
     internal const string ExitArgument = "--exit";
     /// <summary>Runs this copy directly, even if it is the installed one and not elevated (for testing).</summary>
@@ -41,8 +42,7 @@ public static class Program
         if (!TryAcquireSingleInstance())
         {
             // Already running: "--exit" stops it, anything else opens the menu there.
-            Signal(args.Contains(ExitArgument) ? ExitEventName : ShowEventName);
-            return 0;
+            return SignalWhenReady(args.Contains(ExitArgument) ? ExitEventName : ShowEventName) ? 0 : 1;
         }
         if (args.Contains(ExitArgument)) return 0;
 
@@ -50,7 +50,16 @@ public static class Program
         if (!AppLauncher.IsElevated && !args.Contains(NoElevateArgument) && IsInstalledCopy() && StartupTask.IsRegistered())
         {
             ReleaseSingleInstance();
-            if (StartupTask.Run()) return 0;
+            using EventWaitHandle ready = CreateSharedEvent(ReadyEventName, manualReset: true);
+            if (StartupTask.Run())
+            {
+                if (!ready.WaitOne(TimeSpan.FromSeconds(15)))
+                {
+                    Log.Write("The elevated menu did not become ready within fifteen seconds.");
+                    return 1;
+                }
+                return !args.Contains(ShowArgument) || Signal(ShowEventName) ? 0 : 1;
+            }
             if (!TryAcquireSingleInstance()) return 0;
         }
 
@@ -119,25 +128,34 @@ public static class Program
         return Environment.ProcessPath?.StartsWith(programFiles + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true;
     }
 
-    private static void Signal(string name)
+    private static bool SignalWhenReady(string name)
+    {
+        if (Signal(name)) return true;
+        using EventWaitHandle ready = CreateSharedEvent(ReadyEventName, manualReset: true);
+        return ready.WaitOne(TimeSpan.FromSeconds(15)) && Signal(name);
+    }
+
+    private static bool Signal(string name)
     {
         if (EventWaitHandle.TryOpenExisting(name, out EventWaitHandle? handle))
         {
-            using (handle) handle.Set();
+            using (handle) return handle.Set();
         }
+        return false;
     }
 
     /// <summary>An auto-reset event that normal processes may signal even when this process is elevated.</summary>
-    internal static EventWaitHandle CreateSharedEvent(string name)
+    internal static EventWaitHandle CreateSharedEvent(string name, bool manualReset = false)
     {
+        EventResetMode mode = manualReset ? EventResetMode.ManualReset : EventResetMode.AutoReset;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(EventSecurity, 1, out IntPtr descriptor, IntPtr.Zero))
-            return new EventWaitHandle(false, EventResetMode.AutoReset, name);
+            return new EventWaitHandle(false, mode, name);
         try
         {
             var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), SecurityDescriptor = descriptor };
-            IntPtr handle = CreateEvent(ref attributes, false, false, name);
-            if (handle == IntPtr.Zero) return new EventWaitHandle(false, EventResetMode.AutoReset, name);
-            return new EventWaitHandle(false, EventResetMode.AutoReset) { SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true) };
+            IntPtr handle = CreateEvent(ref attributes, manualReset, false, name);
+            if (handle == IntPtr.Zero) return new EventWaitHandle(false, mode, name);
+            return new EventWaitHandle(false, mode) { SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true) };
         }
         finally
         {

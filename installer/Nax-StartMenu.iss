@@ -60,23 +60,36 @@ Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 [CustomMessages]
 english.RegisteringTask=Setting up the start at sign-in...
 german.RegisteringTask=Start bei der Anmeldung wird eingerichtet...
+english.TaskSetupFailed=The elevated startup task could not be configured. Setup returned error code %1. Run Setup again to repair the installation.
+german.TaskSetupFailed=Die Aufgabe für den Start mit Administratorrechten konnte nicht eingerichtet werden. Setup hat den Fehlercode %1 zurückgegeben. Führen Sie Setup erneut aus, um die Installation zu reparieren.
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
-
-[Run]
-; The sign-in task starts the menu elevated without a UAC prompt; then start it right away through the same task.
-Filename: "{app}\{#AppExeName}"; Parameters: "--register-task"; WorkingDir: "{app}"; StatusMsg: "{cm:RegisteringTask}"; Flags: runhidden waituntilterminated
-Filename: "{sys}\schtasks.exe"; Parameters: "/run /tn ""{#TaskName}"""; Flags: runhidden waituntilterminated
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "--show"; WorkingDir: "{app}"
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExeName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopMenu"
 Filename: "{app}\{#AppExeName}"; Parameters: "--unregister-task"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
 
 [Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then begin
+    if not Exec(ExpandConstant('{app}\{#AppExeName}'), '--register-task', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+    if ResultCode <> 0 then
+      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+    if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/run /tn "{#TaskName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+    if ResultCode <> 0 then
+      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;

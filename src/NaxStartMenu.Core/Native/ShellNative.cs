@@ -12,6 +12,33 @@ internal interface IShellItem
     [PreserveSig] int Compare(IShellItem other, uint hint, out int order);
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal readonly struct PropertyKey(Guid format, uint id)
+{
+    public readonly Guid Format = format;
+    public readonly uint Id = id;
+}
+
+[ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellItem2
+{
+    void BindToHandler();
+    void GetParent();
+    void GetDisplayName();
+    void GetAttributes();
+    void Compare();
+    void GetPropertyStore();
+    void GetPropertyStoreWithCreateObject();
+    void GetPropertyStoreForKeys();
+    void GetPropertyDescriptionList();
+    void Update();
+    void GetProperty();
+    void GetCLSID();
+    void GetFileTime();
+    void GetInt32();
+    [PreserveSig] int GetString(in PropertyKey key, out IntPtr value);
+}
+
 [ComImport, Guid("70629033-e363-4a28-a567-0db78006e6d7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IEnumShellItems
 {

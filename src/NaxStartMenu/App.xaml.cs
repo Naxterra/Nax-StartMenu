@@ -13,6 +13,7 @@ public partial class App : Application
     private StartTrigger? _trigger;
     private EventWaitHandle? _showEvent;
     private EventWaitHandle? _exitEvent;
+    private EventWaitHandle? _readyEvent;
 
     public App(bool showOnStart)
     {
@@ -61,6 +62,8 @@ public partial class App : Application
         })
         { IsBackground = true, Name = "Nax-StartMenu commands" };
         listener.Start();
+        _readyEvent = Program.CreateSharedEvent(Program.ReadyEventName, manualReset: true);
+        _readyEvent.Set();
 
         Log.Write($"Started {Environment.ProcessPath}, elevated: {Core.Apps.AppLauncher.IsElevated}, hooks installed: {_trigger.IsInstalled}");
         if (Core.Apps.AppLauncher.IsElevated) StartupTask.RemoveLegacyRunEntry();
@@ -69,6 +72,7 @@ public partial class App : Application
 
     private void Shutdown()
     {
+        _readyEvent?.Reset();
         _trigger?.Dispose();
         _trigger = null;
         _window?.Shutdown();
