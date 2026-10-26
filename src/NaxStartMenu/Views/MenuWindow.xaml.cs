@@ -44,7 +44,16 @@ public sealed partial class MenuWindow : Window
     private bool _layoutUnavailable;
     private bool _unsavedTemporaryChanges;
     private string? _saveError;
-    private readonly UninstalledPins _uninstalledPins = new(TimeSpan.FromMinutes(10));
+    private readonly UninstalledPins _uninstalledPins = new(CleanupGracePeriod());
+
+    /// <summary>Ten minutes; a debug build takes a shorter wait from NAXSTART_CLEANUP_GRACE_SECONDS for UI tests.</summary>
+    private static TimeSpan CleanupGracePeriod()
+    {
+#if DEBUG
+        if (int.TryParse(Environment.GetEnvironmentVariable("NAXSTART_CLEANUP_GRACE_SECONDS"), out int seconds) && seconds > 0) return TimeSpan.FromSeconds(seconds);
+#endif
+        return TimeSpan.FromMinutes(10);
+    }
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
     private ObservableCollection<object> _allRows = [];
