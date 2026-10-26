@@ -477,7 +477,7 @@ public sealed partial class MenuWindow : Window
     private void RemoveUninstalledPins(List<AppEntry> catalog)
     {
         var present = new HashSet<string>(catalog.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
-        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsFileOrWebPin, DateTime.UtcNow);
+        List<string> gone = _uninstalledPins.Update(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsOtherPin, DateTime.UtcNow);
         if (gone.Count > 0) RemovePins(gone, "Removed the tiles of uninstalled apps");
     }
 
@@ -486,7 +486,7 @@ public sealed partial class MenuWindow : Window
     {
         if (_catalogSnapshot.Count == 0) return []; // the app list has not been read yet
         var present = new HashSet<string>(_catalogSnapshot.Select(app => app.Id), StringComparer.OrdinalIgnoreCase);
-        return UninstalledPins.MissingApps(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsFileOrWebPin);
+        return UninstalledPins.RemovableNow(_layout.AllGroups.SelectMany(group => group.Tiles), present, AppLauncher.IsOtherPin);
     }
 
     private void RemovePins(List<string> ids, string logText)

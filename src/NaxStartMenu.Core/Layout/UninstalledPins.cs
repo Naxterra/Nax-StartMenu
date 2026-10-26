@@ -22,7 +22,7 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
     {
         var pins = new HashSet<string>(pinned, StringComparer.OrdinalIgnoreCase);
         List<string> missing = MissingApps(pins, present, isOtherPin);
-        if (missing.Count * 2 > pins.Count)
+        if (LooksIncomplete(missing.Count, pins.Count))
         {
             _missing.Clear();
             return [];
@@ -37,6 +37,20 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
         }
         return gone;
     }
+
+    /// <summary>
+    /// The pinned apps the "remove tiles of uninstalled apps" command may offer: those missing from the Applications
+    /// folder, but none at all when the read looks incomplete, so one click can never clear most of the layout.
+    /// </summary>
+    public static List<string> RemovableNow(IEnumerable<string> pinned, IReadOnlySet<string> present, Func<string, bool> isOtherPin)
+    {
+        var pins = new HashSet<string>(pinned, StringComparer.OrdinalIgnoreCase);
+        List<string> missing = MissingApps(pins, present, isOtherPin);
+        return LooksIncomplete(missing.Count, pins.Count) ? [] : missing;
+    }
+
+    /// <summary>More than half of the pinned apps missing at once means the app list is still being built.</summary>
+    private static bool LooksIncomplete(int missing, int pinned) => missing * 2 > pinned;
 
     /// <summary>The pinned apps that are not in the Applications folder, leaving out pins that are not apps.</summary>
     public static List<string> MissingApps(IEnumerable<string> pinned, IReadOnlySet<string> present, Func<string, bool> isOtherPin) =>

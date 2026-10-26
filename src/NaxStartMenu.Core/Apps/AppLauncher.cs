@@ -78,15 +78,31 @@ public static class AppLauncher
     public static string? TryGetFilePath(string appId) => ResolvePath(appId) is { } path && File.Exists(path) ? path : null;
 
     /// <summary>
-    /// True for a pin that is not an app: an existing file or folder, or a web or file link. Such pins never appear in the
-    /// Applications folder, so their absence there does not mean anything was uninstalled.
+    /// True for a pin whose absence from the Applications folder does not show that an app was uninstalled, so it must
+    /// never be removed for that reason: links and shell items ("https:", "ms-settings:", "shell:", "steam:", "::{CLSID}"),
+    /// files and folders, and program files that cannot be judged right now (on a network share, a network or removable
+    /// drive, or a drive that is not connected) or that still exist. Only app ids and a missing program file on a local
+    /// fixed drive count as possibly uninstalled.
     /// </summary>
-    public static bool IsFileOrWebPin(string appId)
+    /// <remarks>Network paths are recognized from the text alone, so this never waits for a server.</remarks>
+    public static bool IsOtherPin(string appId)
     {
-        // Checked as text: Uri would also accept a plain path such as C:\App\app.exe as a file URI.
-        if (appId.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || appId.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            appId.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return true;
-        return ResolvePath(appId) is { } path && (File.Exists(path) || Directory.Exists(path));
+        if (appId.StartsWith("::", StringComparison.Ordinal)) return true;
+        int colon = appId.IndexOf(':');
+        if (colon > 1 && appId.IndexOf('\\') is var slash && (slash < 0 || slash > colon)) return true; // a URI scheme, not "C:\"
+        if (!appId.Contains('\\') && !appId.Contains('/')) return false; // an app id
+        if (ResolvePath(appId) is not { } path || path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(path)!);
+            if (drive.DriveType != DriveType.Fixed || !drive.IsReady) return true;
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+        return File.Exists(path); // the program is still there, so nothing was uninstalled
     }
 
     /// <summary>The full path an id stands for ("{known folder GUID}\rest" or a plain path), or null.</summary>

@@ -419,6 +419,24 @@ internal static class RegressionTests
             Check(!text.Contains("AllGroups"), "The derived group list must not be saved.");
             Check(text.Split("unique-tile-id").Length == 2, "The tile must appear exactly once in the file.");
         })));
+        tests.Add(("RegressionTests.cs", "unreachable_and_link_pins_are_never_treated_as_uninstalled", "Pins on a network share or an unplugged drive, missing documents, Windows links (ms-settings:, shell:, steam:) and shell items (::{CLSID}) never count as uninstalled apps.", () =>
+        {
+            char unused = "ZYXWVUTSRQPONMLKJIHG".First(letter => !Directory.Exists($"{letter}:\\"));
+            string[] others =
+            [
+                @"\\server-that-does-not-exist\share\Report.xlsx", @"\\server-that-does-not-exist\share\tool.exe",
+                $@"{unused}:\Games\game.exe", Path.Combine(AppContext.BaseDirectory, "deleted-report.xlsx"),
+                "ms-settings:display", "shell:Downloads", "steam://rungameid/123", "mailto:someone@example.com",
+                "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            ];
+            foreach (string id in others) Check(AppLauncher.IsOtherPin(id), $"{id} must not count as an uninstalled app.");
+        }));
+        tests.Add(("RegressionTests.cs", "remove_command_offers_nothing_after_incomplete_read", "The command that removes tiles of uninstalled apps offers nothing when more than half of the pinned apps are missing, and offers the missing ones otherwise.", () =>
+        {
+            string[] pinned = ["a", "b", "c", "d"];
+            Check(UninstalledPins.RemovableNow(pinned, new HashSet<string> { "a" }, NoOtherPins).Count == 0, "An incomplete read must offer nothing.");
+            Check(UninstalledPins.RemovableNow(pinned, new HashSet<string> { "a", "b", "c" }, NoOtherPins).SequenceEqual(["d"]), "A complete read must offer the missing app.");
+        }));
         tests.Add(("RegressionTests.cs", "file_and_web_pins_are_never_treated_as_uninstalled", "A pinned file, folder or website never appears in the Applications folder and is never reported for removal.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
@@ -427,9 +445,9 @@ internal static class RegressionTests
             string[] pinned = ["word", "excel", "notes", "more", file, folder, "https://example.com/"];
             var present = new HashSet<string> { "word", "excel", "notes", "more" };
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
-            for (int minute = 0; minute <= 30; minute += 10) Check(tracker.Update(pinned, present, AppLauncher.IsFileOrWebPin, start.AddMinutes(minute)).Count == 0, "File, folder and web pins must never be reported.");
-            Check(AppLauncher.IsFileOrWebPin(file) && AppLauncher.IsFileOrWebPin(folder) && AppLauncher.IsFileOrWebPin("https://example.com/"), "All three must count as non-app pins.");
-            Check(!AppLauncher.IsFileOrWebPin("TheDocumentFoundation.LibreOffice.Calc") && !AppLauncher.IsFileOrWebPin(Path.Combine(folder, "uninstalled.exe")), "An app id and a deleted program file must count as apps.");
+            for (int minute = 0; minute <= 30; minute += 10) Check(tracker.Update(pinned, present, AppLauncher.IsOtherPin, start.AddMinutes(minute)).Count == 0, "File, folder and web pins must never be reported.");
+            Check(AppLauncher.IsOtherPin(file) && AppLauncher.IsOtherPin(folder) && AppLauncher.IsOtherPin("https://example.com/"), "All three must count as non-app pins.");
+            Check(!AppLauncher.IsOtherPin("TheDocumentFoundation.LibreOffice.Calc") && !AppLauncher.IsOtherPin(Path.Combine(folder, "uninstalled.exe")), "An app id and a deleted program file must count as apps.");
         }));
         tests.Add(("RegressionTests.cs", "tile_color_follows_icon_and_gray_icons_stay_neutral", "A mostly green icon gets a green tile color, and a gray icon gets no color, so its tile keeps the neutral look.", () =>
         {
