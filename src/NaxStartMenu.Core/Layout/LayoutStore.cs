@@ -57,7 +57,14 @@ public sealed class LayoutStore(string path)
 
     public static LayoutStore Default => new(Path.Combine(DataDirectory, "layout.json"));
 
-    public static void UseDataDirectory(string folder) => DataDirectory = folder;
+    /// <summary>True once the data folder is one that only administrators can change.</summary>
+    public static bool DataDirectorySecured { get; private set; }
+
+    public static void UseDataDirectory(string folder, bool secured = false)
+    {
+        DataDirectory = folder;
+        DataDirectorySecured = secured;
+    }
 
     public static void DisableStorage() => StorageDisabled = true;
 
@@ -100,10 +107,11 @@ public sealed class LayoutStore(string path)
             return new LayoutLoadResult(layout, LayoutLoadStatus.Repaired, backup);
         }
 
-        string damaged = PreserveDamagedFile();
         // A backup that exists but cannot be read right now is not missing: report unreadable so nothing saves over it.
+        // This is checked before the damaged file is copied, so retries while the backup stays locked write nothing.
         if (!TryLoadBackup(attempts, out StartLayout? fallback, out string? fallbackError))
-            return new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, damaged, fallbackError);
+            return new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, Error: fallbackError);
+        string damaged = PreserveDamagedFile();
         if (fallback is not null)
         {
             Save(fallback);

@@ -62,6 +62,8 @@ english.RegisteringTask=Setting up the start at sign-in...
 german.RegisteringTask=Start bei der Anmeldung wird eingerichtet...
 english.TaskSetupFailed=The elevated startup task could not be configured. Setup returned error code %1. Run Setup again to repair the installation.
 german.TaskSetupFailed=Die Aufgabe für den Start mit Administratorrechten konnte nicht eingerichtet werden. Setup hat den Fehlercode %1 zurückgegeben. Führen Sie Setup erneut aus, um die Installation zu reparieren.
+english.DeleteUserData=Also delete the saved Start menu layouts and logs of all users on this PC?%n%nChoose No to keep them for a later installation.
+german.DeleteUserData=Auch die gespeicherten Startmenü-Anordnungen und Protokolle aller Benutzer dieses PCs löschen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten.
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -89,6 +91,21 @@ begin
       RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
     if ResultCode <> 0 then
       RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+  end;
+end;
+
+// The elevated menu keeps layouts and logs in an Administrators-only folder that users cannot remove themselves, so
+// uninstall offers to delete it. A silent uninstall keeps the data. The user's own %LOCALAPPDATA% copy is not touched.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
+  begin
+    if MsgBox(CustomMessage('DeleteUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ExpandConstant('{commonappdata}\NaxStartMenu'), True, True, True);
+      DelTree(ExpandConstant('{app}\UserData'), True, True, True);
+      RemoveDir(ExpandConstant('{app}'));
+    end;
   end;
 end;
 

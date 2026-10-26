@@ -27,6 +27,9 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // First of all: an elevated process must know its protected data folder before it writes anything.
+        DataFolderSetup.Prepare();
+
         // Helper modes, run elevated by the installer.
         if (args.Contains(StartupTask.RegisterArgument))
         {

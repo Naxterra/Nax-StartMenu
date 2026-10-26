@@ -195,6 +195,46 @@ internal static class RegressionTests
             Check(!SecureDataFolder.IsTrusted(link), "A junction must not be trusted.");
             Directory.Delete(link);
         })));
+        tests.Add(("RegressionTests.cs", "damaged_layout_with_locked_backup_writes_no_new_files", "While layout.json is damaged and layout.json.bak stays locked, repeated loads report unreadable and create no backup files.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("First", "a"));
+            store.Save(Layout("Second", "b"));
+            File.WriteAllText(path, "not json");
+            string folder = Path.GetDirectoryName(path)!;
+            int before = Directory.GetFiles(folder).Length;
+            using (new FileStream(store.BackupPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                for (int i = 0; i < 3; i++) Check(store.Load(quick: true).Status == LayoutLoadStatus.Unreadable, "Each load must report unreadable.");
+            }
+            Check(Directory.GetFiles(folder).Length == before, "No file may be added while the backup is locked.");
+        })));
+        tests.Add(("RegressionTests.cs", "verified_read_returns_plain_file", "Reading a plain file through the verified handle returns its text.", () => WithLayoutFile(path =>
+        {
+            File.WriteAllText(path, "{\"Columns\":[]}");
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(path) == "{\"Columns\":[]}", "The text must be read.");
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(path + ".missing") is null, "A missing file reads as null.");
+        })));
+        tests.Add(("RegressionTests.cs", "verified_read_refuses_hard_link", "A file with a second name (a hard link, which could point at another user's file) is refused.", () => WithLayoutFile(path =>
+        {
+            string other = Path.Combine(Path.GetDirectoryName(path)!, "other.txt");
+            File.WriteAllText(other, "secret");
+            RunCmd($"mklink /H \"{path}\" \"{other}\"");
+            Check(File.Exists(path), "The test needs a hard link.");
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(path) is null, "A hard-linked file must be refused.");
+        })));
+        tests.Add(("RegressionTests.cs", "verified_read_refuses_file_behind_junction", "A file reached through a junction swapped into the folder path is refused.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.GetDirectoryName(path)!;
+            string target = Path.Combine(folder, "target");
+            string link = Path.Combine(folder, "link");
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "layout.json"), "{\"Columns\":[]}");
+            RunCmd($"mklink /J \"{link}\" \"{target}\"");
+            Check(Directory.Exists(link), "The test needs a junction.");
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(Path.Combine(link, "layout.json")) is null, "A file behind a junction must be refused.");
+            Directory.Delete(link);
+        })));
         tests.Add(("RegressionTests.cs", "disabling_autostart_keeps_task_for_manual_elevation", "Turning off the start with Windows disables only the logon trigger and keeps the elevated task for manual starts.", () =>
         {
             const string xml = "<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Triggers><LogonTrigger><UserId>test-user</UserId></LogonTrigger></Triggers><Principals><Principal><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings/><Actions><Exec><Command>menu.exe</Command></Exec></Actions></Task>";
@@ -234,6 +274,12 @@ internal static class RegressionTests
         StartLayout layout = StartLayout.CreateEmpty(groupName);
         layout.AllGroups.Single().Tiles.AddRange(tiles);
         return layout;
+    }
+
+    private static void RunCmd(string command)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c " + command) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+        process!.WaitForExit();
     }
 
     private static void WithLayoutFile(Action<string> test)

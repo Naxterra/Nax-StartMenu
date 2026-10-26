@@ -64,7 +64,16 @@
             Background="Transparent"
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto">
-            <Grid x:Name="ColumnsHost" Margin="8,10,20,12" VerticalAlignment="Top" ColumnSpacing="24" />
+            <StackPanel>
+                <!-- Shown when changes cannot be saved, so a silent failure never goes unnoticed. -->
+                <TextBlock
+                    x:Name="StorageNotice"
+                    Margin="8,12,20,0"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed" />
+                <Grid x:Name="ColumnsHost" Margin="8,10,20,12" VerticalAlignment="Top" ColumnSpacing="24" />
+            </StackPanel>
         </ScrollViewer>
 
         <!-- The image that follows the pointer while something is dragged. -->

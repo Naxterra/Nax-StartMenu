@@ -13,8 +13,9 @@ internal static class Log
     {
         lock (s_lock)
         {
-            // Without a safe folder the elevated menu writes nothing at all.
-            if (LayoutStore.StorageDisabled) return;
+            // An elevated process writes only into its protected folder: nothing before that folder is set, and nothing
+            // at all when there is none.
+            if (LayoutStore.StorageDisabled || (Core.Apps.AppLauncher.IsElevated && !LayoutStore.DataDirectorySecured)) return;
             try
             {
                 Directory.CreateDirectory(LayoutStore.DataDirectory);

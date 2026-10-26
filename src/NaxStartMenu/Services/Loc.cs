@@ -24,6 +24,12 @@ internal static class Loc
     public static string DropForNewGroup => IsGerman ? "Hier ablegen für eine neue Gruppe" : "Drop here for a new group";
     public static string EmptyGroup => IsGerman ? "Apps hierher ziehen" : "Drag apps here";
     public static string MissingApp => IsGerman ? "Nicht gefunden" : "Not found";
+    public static string StorageDisabledNotice => IsGerman
+        ? "Änderungen werden nicht gespeichert, weil kein geschützter Datenordner angelegt werden konnte. Nach einem Neustart des Menüs wird es erneut versucht."
+        : "Changes are not saved because no protected data folder could be created. The menu tries again after it restarts.";
+    public static string LayoutLockedNotice => IsGerman
+        ? "Die gespeicherte Anordnung ist gerade von einem anderen Programm gesperrt. Änderungen werden nicht gespeichert, bis sie wieder gelesen werden kann."
+        : "The saved layout is locked by another program right now. Changes are not saved until it can be read again.";
 
     public static string Account => IsGerman ? "Konto" : "Account";
     public static string Documents => IsGerman ? "Dokumente" : "Documents";

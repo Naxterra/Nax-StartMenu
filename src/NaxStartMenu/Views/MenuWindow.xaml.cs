@@ -143,6 +143,7 @@ public sealed partial class MenuWindow : Window
     private void ShowMenu(TriggerEvent trigger)
     {
         RetryUnavailableLayout();
+        UpdateStorageNotice();
         PositionFor(trigger);
         _lastTrigger = trigger;
         _visible = true;
@@ -318,6 +319,13 @@ public sealed partial class MenuWindow : Window
         _unsavedTemporaryChanges = false;
         _layout = layout;
         RenderGroups();
+    }
+
+    private void UpdateStorageNotice()
+    {
+        string? notice = LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice : _layoutUnavailable ? Loc.LayoutLockedNotice : null;
+        StorageNotice.Text = notice ?? "";
+        StorageNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SaveLayout()

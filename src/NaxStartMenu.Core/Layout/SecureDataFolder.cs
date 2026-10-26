@@ -22,13 +22,38 @@ public static class SecureDataFolder
     public static string RootPath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NaxStartMenu");
 
-    /// <summary>Creates or checks the folder for the current user and returns its path. Needs administrator rights.</summary>
+    /// <summary>
+    /// The fallback root inside the installed program folder. Normal users cannot create anything in Program Files, so
+    /// unlike %ProgramData% nobody can occupy this name in advance.
+    /// </summary>
+    public static string FallbackRootPath { get; } = Path.Combine(AppContext.BaseDirectory, "UserData");
+
+    /// <summary>
+    /// Creates or checks the folder for the current user and returns its path. Needs administrator rights. Uses
+    /// %ProgramData%\NaxStartMenu, or the fallback in the program folder when that cannot be secured (for example because
+    /// another user created it first and keeps a file in it open). Once the fallback holds data, it stays in use.
+    /// </summary>
     public static string PrepareForCurrentUser()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         SecurityIdentifier user = identity.User ?? throw new InvalidOperationException("The current user has no security identifier.");
-        Ensure(RootPath, new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null));
-        string folder = Path.Combine(RootPath, user.Value);
+        string fallback = Path.Combine(FallbackRootPath, user.Value);
+        if (Directory.Exists(fallback) && IsTrusted(FallbackRootPath) && IsTrusted(fallback)) return fallback;
+        try
+        {
+            return PrepareUnder(RootPath, user);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!IsTrusted(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!)) throw;
+            return PrepareUnder(FallbackRootPath, user);
+        }
+    }
+
+    private static string PrepareUnder(string root, SecurityIdentifier user)
+    {
+        Ensure(root, new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null));
+        string folder = Path.Combine(root, user.Value);
         Ensure(folder, user);
         return folder;
     }
@@ -95,6 +120,9 @@ public static class SecureDataFolder
         }
     }
 
+    // The Windows servicing account owns or controls Program Files; it is as trusted as Administrators.
+    private static readonly SecurityIdentifier s_trustedInstaller = new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+
     private static bool IsAdministrative(SecurityIdentifier sid) =>
-        sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid);
+        sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || sid.IsWellKnown(WellKnownSidType.LocalSystemSid) || sid == s_trustedInstaller;
 }
