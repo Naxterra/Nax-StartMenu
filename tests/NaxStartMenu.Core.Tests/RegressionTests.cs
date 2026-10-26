@@ -412,6 +412,13 @@ internal static class RegressionTests
             tracker.Update(pinned, early, NoOtherPins, start.AddMinutes(5));
             Check(tracker.Update(pinned, later, NoOtherPins, start.AddMinutes(12)).Count == 0, "The first complete read after incomplete ones must not remove anything.");
         }));
+        tests.Add(("RegressionTests.cs", "saved_layout_lists_each_group_once", "The saved layout file holds every group and tile once, without a second copy of all groups.", () => WithLayoutFile(path =>
+        {
+            new LayoutStore(path).Save(Layout("Office", "unique-tile-id"));
+            string text = File.ReadAllText(path);
+            Check(!text.Contains("AllGroups"), "The derived group list must not be saved.");
+            Check(text.Split("unique-tile-id").Length == 2, "The tile must appear exactly once in the file.");
+        })));
         tests.Add(("RegressionTests.cs", "file_and_web_pins_are_never_treated_as_uninstalled", "A pinned file, folder or website never appears in the Applications folder and is never reported for removal.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));

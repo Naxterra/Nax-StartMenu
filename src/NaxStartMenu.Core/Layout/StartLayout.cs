@@ -26,6 +26,8 @@ public sealed class StartLayout
         while (Columns.Count < DefaultColumnCount) Columns.Add(new LayoutColumn());
     }
 
+    // Derived from Columns; it must not be saved, or every group would be written to the file twice.
+    [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<TileGroup> AllGroups => Columns.SelectMany(column => column.Groups);
 
     public TileGroup? FindGroup(string groupId) => AllGroups.FirstOrDefault(group => group.Id == groupId);
