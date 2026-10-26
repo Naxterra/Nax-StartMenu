@@ -61,6 +61,9 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
 
     private void OnPropertyChanged(string? name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
+    /// <summary>The name, which list rows report to screen readers and UI Automation.</summary>
+    public override string ToString() => Name;
+
     /// <summary>A readable fallback name for an id: "{GUID}\Kodi\kodi.exe" gives "kodi", an AUMID its first part.</summary>
     public static string NameFromId(string id)
     {
@@ -98,6 +101,9 @@ public sealed class FolderItem(string name, List<AppItem> apps) : INotifyPropert
         }
     }
 
+    /// <summary>The name, which list rows report to screen readers and UI Automation.</summary>
+    public override string ToString() => Name;
+
     public string Chevron => IsExpanded ? "" : "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -107,4 +113,6 @@ public sealed class FolderItem(string name, List<AppItem> apps) : INotifyPropert
 public sealed class HeaderItem(string letter)
 {
     public string Letter { get; } = letter;
+
+    public override string ToString() => Letter;
 }

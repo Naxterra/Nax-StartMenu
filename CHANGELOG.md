@@ -2,6 +2,10 @@
 
 ## 0.1.2
 
+- A fresh installation on a PC without the scheduled task now works. Before, setting up the task crashed whenever no task existed yet, because Windows reported the missing task in a form the menu did not catch, so only updates of an existing installation succeeded. Starting the installed copy without the task no longer crashes for the same reason.
+- When Setup cannot set up or start the task, it now also ends with exit code 9, so a silent installation no longer reports success.
+- When the app cannot run during uninstallation, the uninstaller still removes the fallback data folder inside Program Files, so the program folder does not stay behind.
+- Rows in the app list now report their names to screen readers and UI Automation.
 - The app list now groups a program's helper shortcuts the way the Windows list does. When a program's Start Menu folder holds several apps (for example Git Bash, Git CMD and Git GUI), the list shows one "Git" folder that opens and closes with a click or Enter, and it closes again when the menu closes. A program alone in its folder stays a plain entry, and search still finds every app.
 - Tiles now carry the main color of their app's icon as a soft gradient with a thin edge, and gray icons keep the neutral tile. Group names have their own colors, letter headers and the left rail icons are colored, the search box is rounded, and a two-color glow lies over the acrylic background. The glow uses the Windows accent color when it is colorful and blue and violet when it is gray.
 - Pinned tiles now get their icons first after the app list loads.

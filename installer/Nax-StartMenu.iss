@@ -80,19 +80,35 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExeName}"; Flags: runhi
 Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""{#TaskName}"" /f"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
 
 [Code]
+var
+  TaskSetupFailed: Boolean;
+
+// A failure after the files are copied only shows a message; in a silent install nobody sees it, so the exit code says
+// it as well (the code 1 Inno Setup uses for "setup failed to initialize" is avoided).
+procedure FailTaskSetup(Code: Integer);
+begin
+  TaskSetupFailed := True;
+  RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(Code)]));
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if TaskSetupFailed then Result := 9 else Result := 0;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then begin
     if not Exec(ExpandConstant('{app}\{#AppExeName}'), '--register-task', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+      FailTaskSetup(ResultCode);
     if ResultCode <> 0 then
-      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+      FailTaskSetup(ResultCode);
     if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/run /tn "{#TaskName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+      FailTaskSetup(ResultCode);
     if ResultCode <> 0 then
-      RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(ResultCode)]));
+      FailTaskSetup(ResultCode);
   end;
 end;
 
@@ -100,14 +116,32 @@ end;
 // uninstall offers to delete it, and a silent uninstall keeps it. The fallback folder inside the program folder is
 // removed in every case. The app removes the folders itself, before its files are deleted, because it enters only
 // folders that no normal user can change: DelTree would also walk a folder that another user owns and could follow a
-// link planted there. When the app cannot start or has to leave a folder in place, the user is told which folders
-// remain (a silent uninstall cannot ask, so it only keeps them). The user's own %LOCALAPPDATA% copy is not touched.
+// link planted there. When the app could not run at all (it returns 1 only when it deliberately left a folder), the
+// fallback folder is still removed after the files, so the program folder does not stay behind; that is safe only inside
+// Program Files, where nobody but administrators can create or change anything. When folders remain, the user is told
+// which (a silent uninstall cannot ask, so it only keeps them). The user's own %LOCALAPPDATA% copy is not touched.
+var
+  AppCouldNotRun: Boolean;
+
+function IsInsideProgramFiles(Path: String): Boolean;
+var
+  Root: String;
+begin
+  Root := AddBackslash(ExpandConstant('{commonpf}'));
+  Result := CompareText(Copy(AddBackslash(Path), 1, Length(Root)), Root) = 0;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Parameters: String;
   ResultCode: Integer;
   Removed: Boolean;
 begin
+  if (CurUninstallStep = usPostUninstall) and AppCouldNotRun and IsInsideProgramFiles(ExpandConstant('{app}')) then
+  begin
+    DelTree(ExpandConstant('{app}\UserData'), True, True, True);
+    RemoveDir(ExpandConstant('{app}'));
+  end;
   if CurUninstallStep = usUninstall then
   begin
     Parameters := '--remove-data --keep-layouts';
@@ -116,7 +150,10 @@ begin
         Parameters := '--remove-data';
     // Stop the running menu first, so it cannot write into a folder while that is removed.
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Removed := Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    if not Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      ResultCode := -1;
+    Removed := ResultCode = 0;
+    AppCouldNotRun := (ResultCode <> 0) and (ResultCode <> 1);
     if not Removed and not UninstallSilent then
       MsgBox(FmtMessage(CustomMessage('DataKept'), [ExpandConstant('{app}\UserData'), ExpandConstant('{commonappdata}\NaxStartMenu')]), mbInformation, MB_OK);
   end;

@@ -55,9 +55,9 @@ internal static class StartupTask
                 return true;
             });
         }
-        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsSchedulerError(ex))
         {
-            if (ex is not COMException com || !IsNotFound(com)) Log.Write($"Starting the scheduled task failed: {ex.Message}");
+            if (!IsNotFound(ex)) Log.Write($"Starting the scheduled task failed: {ex.Message}");
             return false;
         }
     }
@@ -128,11 +128,11 @@ internal static class StartupTask
         {
             WithScheduler(folder => folder.GetTask(TaskName));
         }
-        catch (COMException ex) when (IsNotFound(ex))
+        catch (Exception ex) when (IsSchedulerError(ex) && IsNotFound(ex))
         {
             return 0; // already gone
         }
-        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsSchedulerError(ex))
         {
             // Access denied or no Task Scheduler service: the task may still exist, so this is not a success.
             Log.Write($"Checking the scheduled task before removing it failed: {ex.Message}");
@@ -161,7 +161,7 @@ internal static class StartupTask
             xml = WithScheduler(folder => (string)folder.GetTask(TaskName).Xml);
             return true;
         }
-        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsSchedulerError(ex))
         {
             xml = "";
             return false;
@@ -186,7 +186,7 @@ internal static class StartupTask
             });
             return 0;
         }
-        catch (COMException ex)
+        catch (Exception ex) when (ex is COMException or IOException)
         {
             Log.Write($"The scheduled task could not be changed: {ex.Message} (0x{ex.HResult:X8})");
             return ex.HResult == 0 ? -1 : ex.HResult;
@@ -214,6 +214,12 @@ internal static class StartupTask
         }
     }
 
-    private static bool IsNotFound(COMException ex) => ex.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003);
+    /// <summary>
+    /// The errors a Task Scheduler call can end with. Through the dynamic COM binder, "not found" (a missing task, for
+    /// example on a fresh install) arrives as FileNotFoundException or DirectoryNotFoundException, not as COMException.
+    /// </summary>
+    private static bool IsSchedulerError(Exception ex) => ex is COMException or UnauthorizedAccessException or IOException;
+
+    private static bool IsNotFound(Exception ex) => ex.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003);
 
 }
