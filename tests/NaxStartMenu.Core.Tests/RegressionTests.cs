@@ -323,22 +323,40 @@ internal static class RegressionTests
             Check(folders.GetValueOrDefault("compiler") == "Inno Setup 7", "The compiler must be matched to the Inno Setup 7 folder by its target.");
             Check(!folders.ContainsKey("tool"), "A name that two folders share without a matching target must stay a plain entry.");
         }));
-        tests.Add(("RegressionTests.cs", "uninstall_leaves_user_writable_data_folder_alone", "Removing the data never enters a fallback data folder that a normal user can change, so nothing in it is deleted.", () =>
+        tests.Add(("RegressionTests.cs", "data_removal_deletes_trusted_tree_completely", "Removing a data folder whose folders all count as trusted deletes every file and subfolder and the folder itself.", () => WithLayoutFile(path =>
         {
-            string folder = Path.Combine(SecureDataFolder.FallbackRootPath, "S-1-5-21-test");
-            string file = Path.Combine(folder, "layout.json");
-            Directory.CreateDirectory(folder);
-            File.WriteAllText(file, "{}");
-            try
-            {
-                Check(!SecureDataFolder.RemoveData(includeShared: false), "Removing must report that the folder was left in place.");
-                Check(File.Exists(file), "A file in a user-writable data folder must not be deleted.");
-            }
-            finally
-            {
-                Directory.Delete(SecureDataFolder.FallbackRootPath, recursive: true);
-            }
-        }));
+            string root = Path.Combine(Path.GetDirectoryName(path)!, "data");
+            Directory.CreateDirectory(Path.Combine(root, "S-1-5-21-a", "logs"));
+            File.WriteAllText(Path.Combine(root, "S-1-5-21-a", "layout.json"), "{}");
+            File.WriteAllText(Path.Combine(root, "S-1-5-21-a", "logs", "log.txt"), "x");
+            Check(SecureDataFolder.RemoveTrustedTree(root, _ => true), "A fully trusted tree must be removed completely.");
+            Check(!Directory.Exists(root), "The data folder must be gone.");
+        })));
+        tests.Add(("RegressionTests.cs", "data_removal_unlinks_junction_without_entering_it", "A junction inside the data folder is removed as a link, and the files in the folder it points to stay untouched.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.GetDirectoryName(path)!;
+            string root = Path.Combine(folder, "data");
+            string outside = Path.Combine(folder, "outside");
+            Directory.CreateDirectory(root);
+            Directory.CreateDirectory(outside);
+            File.WriteAllText(Path.Combine(outside, "system-file.txt"), "keep");
+            RunCmd($"mklink /J \"{Path.Combine(root, "link")}\" \"{outside}\"");
+            Check(Directory.Exists(Path.Combine(root, "link")), "The test needs a junction.");
+            Check(SecureDataFolder.RemoveTrustedTree(root, _ => true), "The tree with the junction must be removed.");
+            Check(File.Exists(Path.Combine(outside, "system-file.txt")), "The file behind the junction must survive.");
+        })));
+        tests.Add(("RegressionTests.cs", "data_removal_leaves_untrusted_folder_alone", "A folder inside the data folder that does not count as trusted (for example one another user moved in) is not entered, nothing in it is deleted, and the removal reports that something was left.", () => WithLayoutFile(path =>
+        {
+            string root = Path.Combine(Path.GetDirectoryName(path)!, "data");
+            string untrusted = Path.Combine(root, "NaxStartMenu.untrusted-1");
+            Directory.CreateDirectory(untrusted);
+            Directory.CreateDirectory(Path.Combine(root, "S-1-5-21-a"));
+            File.WriteAllText(Path.Combine(untrusted, "file.txt"), "x");
+            File.WriteAllText(Path.Combine(root, "S-1-5-21-a", "layout.json"), "{}");
+            Check(!SecureDataFolder.RemoveTrustedTree(root, folder => !folder.Contains("untrusted")), "The removal must report the folder it left.");
+            Check(File.Exists(Path.Combine(untrusted, "file.txt")), "The untrusted folder's file must not be deleted.");
+            Check(!Directory.Exists(Path.Combine(root, "S-1-5-21-a")), "The trusted sibling folder must still be removed.");
+        })));
         tests.Add(("RegressionTests.cs", "program_files_counts_as_trusted_despite_creator_owner_entry", "Program Files is accepted as administrator-only although it carries an inherit-only CREATOR OWNER entry, so the fallback data folder can be used there.", () =>
         {
             Check(SecureDataFolder.IsTrusted(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files must count as trusted.");

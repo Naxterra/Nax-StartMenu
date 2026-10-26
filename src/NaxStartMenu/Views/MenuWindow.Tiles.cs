@@ -174,7 +174,7 @@ public sealed partial class MenuWindow
     }
 
     /// <summary>Icon and name on a tile background; used for tiles and for the drag image.</summary>
-    private static Grid CreateTileVisual(AppItem item, Brush background)
+    private Grid CreateTileVisual(AppItem item, Brush background)
     {
         var icon = new Image
         {
@@ -290,7 +290,30 @@ public sealed partial class MenuWindow
         }
     }
 
-    private static Brush ThemeBrush(string key) => (Brush)Application.Current.Resources[key];
+    /// <summary>
+    /// A theme brush for the menu's current theme. A plain lookup in the application resources answers for the theme the
+    /// app started in, so after Windows switches between light and dark mode it would return the old brushes; the theme
+    /// dictionaries (the app's own, then those of the WinUI control resources) are therefore searched by theme name.
+    /// </summary>
+    private Brush ThemeBrush(string key)
+    {
+        string[] names = Root.ActualTheme == ElementTheme.Light ? ["Light"] : ["Dark", "Default"];
+        return Find(Application.Current.Resources) ?? (Brush)Application.Current.Resources[key];
+
+        Brush? Find(ResourceDictionary dictionary)
+        {
+            foreach (string name in names)
+            {
+                if (dictionary.ThemeDictionaries.TryGetValue(name, out object? themed) && themed is ResourceDictionary theme && theme.TryGetValue(key, out object? brush) && brush is Brush found)
+                    return found;
+            }
+            foreach (ResourceDictionary merged in dictionary.MergedDictionaries)
+            {
+                if (Find(merged) is { } found) return found;
+            }
+            return null;
+        }
+    }
 
     // ---------------------------------------------------------------- pointer handling
 

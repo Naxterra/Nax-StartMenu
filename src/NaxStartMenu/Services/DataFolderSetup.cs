@@ -32,31 +32,55 @@ internal static class DataFolderSetup
             return;
         }
         LayoutStore.UseDataDirectory(folder, secured: true);
-        // A layout saved in the fallback folder while %ProgramData% could not be used is newer than the one in
-        // %LOCALAPPDATA%, so it is taken first.
-        if (earlierFolder is not null) MigrateLayout(folder, Path.Combine(earlierFolder, "layout.json"));
-        MigrateLayout(folder, Path.Combine(LayoutStore.LocalDataDirectory, "layout.json"));
+        // Between the %ProgramData% folder and the fallback folder, the newer layout wins, so changes made in either are
+        // never dropped or rolled back. A layout taken from the fallback is removed there, so an old copy cannot come
+        // back the next time the fallback is used. The save keeps the replaced layout as layout.json.bak.
+        if (earlierFolder is not null)
+        {
+            string earlier = Path.Combine(earlierFolder, "layout.json");
+            bool fromFallback = earlierFolder.StartsWith(SecureDataFolder.FallbackRootPath, StringComparison.OrdinalIgnoreCase);
+            if (MigrateLayout(folder, earlier, replaceOlder: true) && fromFallback) RemoveTakenOverLayout(earlier);
+        }
+        MigrateLayout(folder, Path.Combine(LayoutStore.LocalDataDirectory, "layout.json"), replaceOlder: false);
     }
 
-    private static void MigrateLayout(string folder, string source)
+    private static void RemoveTakenOverLayout(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            File.Delete(path + ".bak");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"The taken over layout {path} could not be removed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Copies the layout at <paramref name="source"/> into <paramref name="folder"/>; true when it did.</summary>
+    /// <param name="replaceOlder">Also replaces an existing layout that is older than the source.</param>
+    private static bool MigrateLayout(string folder, string source, bool replaceOlder)
     {
         string target = Path.Combine(folder, "layout.json");
-        if (File.Exists(target) || !File.Exists(source)) return;
+        if (!File.Exists(source)) return false;
+        if (File.Exists(target) && !(replaceOlder && File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(target))) return false;
         try
         {
             // The old folder may be user-writable: read only through a verified handle, so a link swapped in at any
             // moment is refused, and keep only what parses as a layout.
             if (VerifiedFile.ReadAllText(source) is not { } text || LayoutStore.Parse(text, out _) is not { } layout)
             {
-                Log.Write("The old layout was not moved: it is missing, a link, or not a layout.");
-                return;
+                Log.Write($"The layout {source} was not taken over: it is missing, a link, or not a layout.");
+                return false;
             }
             LayoutStore.Default.Save(layout);
-            Log.Write($"Moved the layout from {source} to the protected data folder {folder}.");
+            Log.Write($"Took over the layout from {source} into the protected data folder {folder}.");
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Log.Write("Moving the layout to the protected data folder failed: " + ex.Message);
+            Log.Write($"Taking over the layout from {source} failed: {ex.Message}");
+            return false;
         }
     }
 }

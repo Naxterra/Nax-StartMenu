@@ -36,8 +36,8 @@ public static class SecureDataFolder
     /// (for example because another user created it first and keeps a file in it open).
     /// </summary>
     /// <param name="earlierFolder">
-    /// The user's trusted fallback folder when %ProgramData% is used again after an earlier fallback, so its layout can be
-    /// taken over; otherwise null.
+    /// The user's other trusted data folder, whose layout may be newer: the fallback folder when %ProgramData% is used,
+    /// and the %ProgramData% folder when the fallback is used after a passing failure. Null when there is none.
     /// </param>
     public static string PrepareForCurrentUser(out string? earlierFolder)
     {
@@ -54,7 +54,8 @@ public static class SecureDataFolder
         {
             // The program folder itself holds UserData, so it must be one that only administrators can change.
             if (!IsTrusted(ProgramFolder)) throw;
-            earlierFolder = null;
+            string shared = Path.Combine(RootPath, user.Value);
+            earlierFolder = Directory.Exists(shared) && IsTrusted(RootPath) && IsTrusted(shared) ? shared : null;
             return PrepareUnder(FallbackRootPath, user);
         }
     }
@@ -72,21 +73,25 @@ public static class SecureDataFolder
     public static bool RemoveData(bool includeShared)
     {
         bool complete = true;
-        if (Directory.Exists(FallbackRootPath) || IsDanglingLink(FallbackRootPath)) complete &= IsTrusted(ProgramFolder) && RemoveTrustedTree(FallbackRootPath);
-        if (includeShared && (Directory.Exists(RootPath) || IsDanglingLink(RootPath))) complete &= RemoveTrustedTree(RootPath);
+        if (Directory.Exists(FallbackRootPath) || IsDanglingLink(FallbackRootPath)) complete &= IsTrusted(ProgramFolder) && RemoveTrustedTree(FallbackRootPath, IsTrusted);
+        if (includeShared && (Directory.Exists(RootPath) || IsDanglingLink(RootPath))) complete &= RemoveTrustedTree(RootPath, IsTrusted);
         return complete;
     }
 
-    private static bool RemoveTrustedTree(string path)
+    /// <summary>
+    /// Deletes <paramref name="path"/> and everything below it, entering only folders <paramref name="isTrusted"/>
+    /// accepts. Links are removed as links. Returns false when an untrusted folder was left in place.
+    /// </summary>
+    internal static bool RemoveTrustedTree(string path, Func<string, bool> isTrusted)
     {
         try
         {
-            if (!IsTrusted(path)) return false;
+            if (!isTrusted(path)) return false;
             bool complete = true;
             foreach (string child in Directory.EnumerateDirectories(path))
             {
                 if (IsDanglingLink(child)) Directory.Delete(child); // removes the link itself, never its target
-                else complete &= RemoveTrustedTree(child);
+                else complete &= RemoveTrustedTree(child, isTrusted);
             }
             foreach (string file in Directory.EnumerateFiles(path)) File.Delete(file); // removes the name, even of a link
             if (complete) Directory.Delete(path);

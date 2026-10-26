@@ -64,6 +64,8 @@ english.TaskSetupFailed=The elevated startup task could not be configured. Setup
 german.TaskSetupFailed=Die Aufgabe für den Start mit Administratorrechten konnte nicht eingerichtet werden. Setup hat den Fehlercode %1 zurückgegeben. Führen Sie Setup erneut aus, um die Installation zu reparieren.
 english.DeleteUserData=Also delete the saved Start menu layouts and logs of all users on this PC?%n%nChoose No to keep them for a later installation.
 german.DeleteUserData=Auch die gespeicherten Startmenü-Anordnungen und Protokolle aller Benutzer dieses PCs löschen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten.
+english.DataKept=Not all saved Start menu data could be removed safely. Folders that another user can change, or all folders if the app could not start, were left in place. Check these folders and delete what is left yourself:%n%n%1%n%2
+german.DataKept=Nicht alle gespeicherten Startmenü-Daten konnten sicher entfernt werden. Ordner, die ein anderer Benutzer ändern kann, oder alle Ordner, falls die App nicht starten konnte, wurden belassen. Prüfen Sie diese Ordner und löschen Sie die Reste selbst:%n%n%1%n%2
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -95,14 +97,16 @@ begin
 end;
 
 // The elevated menu keeps layouts and logs in an Administrators-only folder that users cannot remove themselves, so
-// uninstall offers to delete it, and a silent uninstall keeps it. The fallback folder inside the program folder always
-// goes, so the program folder never stays behind. The app removes the folders itself, before its files are deleted,
-// because it enters only folders that no normal user can change: DelTree would also walk a folder that another user owns
-// and could follow a link planted there. The user's own %LOCALAPPDATA% copy is not touched.
+// uninstall offers to delete it, and a silent uninstall keeps it. The fallback folder inside the program folder is
+// removed in every case. The app removes the folders itself, before its files are deleted, because it enters only
+// folders that no normal user can change: DelTree would also walk a folder that another user owns and could follow a
+// link planted there. When the app cannot start or has to leave a folder in place, the user is told which folders
+// remain (a silent uninstall cannot ask, so it only keeps them). The user's own %LOCALAPPDATA% copy is not touched.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Parameters: String;
   ResultCode: Integer;
+  Removed: Boolean;
 begin
   if CurUninstallStep = usUninstall then
   begin
@@ -112,7 +116,9 @@ begin
         Parameters := '--remove-data';
     // Stop the running menu first, so it cannot write into a folder while that is removed.
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Removed := Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    if not Removed and not UninstallSilent then
+      MsgBox(FmtMessage(CustomMessage('DataKept'), [ExpandConstant('{app}\UserData'), ExpandConstant('{commonappdata}\NaxStartMenu')]), mbInformation, MB_OK);
   end;
 end;
 
