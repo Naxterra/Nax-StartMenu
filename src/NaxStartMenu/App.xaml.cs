@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using NaxStartMenu.Core.Layout;
 using NaxStartMenu.Services;
 using NaxStartMenu.Views;
 
@@ -47,6 +48,7 @@ public partial class App : Application
         // removed by Windows; avoid blocking full collections where possible.
         System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
+        PrepareDataFolder();
         _window = new MenuWindow();
         _window.ExitRequested += Shutdown;
 
@@ -83,6 +85,48 @@ public partial class App : Application
         Log.Write($"Started {Environment.ProcessPath}, elevated: {Core.Apps.AppLauncher.IsElevated}, hooks installed: {_trigger.IsInstalled}");
         if (Core.Apps.AppLauncher.IsElevated) StartupTask.RemoveLegacyRunEntry();
         if (_showOnStart) _window.Toggle(new TriggerEvent(TriggerSource.Command, null, Stopwatch.GetTimestamp()));
+    }
+
+    /// <summary>
+    /// The elevated menu keeps its data in a folder only administrators can change (see SecureDataFolder) and moves the
+    /// layout there once from the old place in %LOCALAPPDATA%. Without such a folder it saves nothing.
+    /// </summary>
+    private static void PrepareDataFolder()
+    {
+        if (!Core.Apps.AppLauncher.IsElevated) return;
+        string folder;
+        try
+        {
+            folder = SecureDataFolder.PrepareForCurrentUser();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            LayoutStore.DisableStorage();
+            Log.Write("No safe data folder for the elevated menu; the layout is kept in memory only: " + ex.Message);
+            return;
+        }
+        LayoutStore.UseDataDirectory(folder);
+        MigrateLayout(folder);
+    }
+
+    private static void MigrateLayout(string folder)
+    {
+        string target = Path.Combine(folder, "layout.json");
+        string source = Path.Combine(LayoutStore.LocalDataDirectory, "layout.json");
+        if (File.Exists(target) || !File.Exists(source)) return;
+        // The old folder is user-writable: read it only when neither it nor the file is a link, and keep only what
+        // parses as a layout.
+        if (LayoutStore.IsRedirected(LayoutStore.LocalDataDirectory) || LayoutStore.IsRedirected(source)) return;
+        try
+        {
+            if (LayoutStore.Parse(File.ReadAllText(source), out _) is not { } layout) return;
+            LayoutStore.Default.Save(layout);
+            Log.Write($"Moved the layout to the protected data folder {folder}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Moving the layout to the protected data folder failed: " + ex.Message);
+        }
     }
 
     private void Shutdown()

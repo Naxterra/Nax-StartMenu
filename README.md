@@ -23,7 +23,7 @@ Building needs the installed .NET SDK (`global.json` rolls forward to the newest
 pwsh -NoProfile -File scripts\build-installer.ps1
 ```
 
-This publishes `artifacts\NaxStartMenu-v<version>-win-x64` and builds `artifacts\NaxStartMenu-v<version>-setup-win-x64.exe`. The installer puts the app in `C:\Program Files\Nax-StartMenu` (normal processes must not be able to replace an exe that a task runs elevated), registers the sign-in task and starts the menu. Uninstalling removes the program folder and the task, and it keeps the layout and log in `%LOCALAPPDATA%\NaxStartMenu`.
+This publishes `artifacts\NaxStartMenu-v<version>-win-x64` and builds `artifacts\NaxStartMenu-v<version>-setup-win-x64.exe`. The installer puts the app in `C:\Program Files\Nax-StartMenu` (normal processes must not be able to replace an exe that a task runs elevated), registers the sign-in task and starts the menu. Uninstalling removes the program folder and the task, and it keeps the layout and log in the data folder.
 
 The tests run with `dotnet run --project tests\NaxStartMenu.Core.Tests`. They cover layout placement, saving and recovering the layout file, the Start11 import, sorting, search, application filtering, the startup setting and the Windows key logic. With `-- --catalog` they print the visible and hidden entries on this PC and check icons without launching applications. With `-- --live` they also check the Explorer launch path. Debug builds accept `NAXSTART_TEST_DROP_HOOKS=keyboard`, `mouse` or `1` to remove one hook or both after four seconds, which tests the automatic renewal. Setting `NAXSTART_UI_TEST=1` makes a debug window visible to desktop automation tools.
 
@@ -31,9 +31,11 @@ Command line: `Nax-StartMenu.exe --show` toggles the menu, and `--exit` stops th
 
 ## Data
 
-| What | Where |
+The installed (elevated) menu keeps its data in `%ProgramData%\NaxStartMenu\<user SID>`. That folder belongs to Administrators, and the user may only read it, so no normal-rights program can redirect the elevated menu's writes. A copy started without administrator rights (for example a development build) uses `%LOCALAPPDATA%\NaxStartMenu`. Version 0.1.1 moves an existing layout from there once.
+
+| What | File in the data folder |
 |---|---|
-| Layout (groups and tiles) | `%LOCALAPPDATA%\NaxStartMenu\layout.json` |
+| Layout (groups and tiles) | `layout.json` |
 | Previous layout, kept at every save | `layout.json.bak` |
 | Damaged layout files, kept for recovery | `layout.json.bad`, later ones with a date and a unique suffix |
 | Copies made before an import or before removing a group (the last five each) | `layout.before-import-*.json`, `layout.before-remove-*.json` |
@@ -41,7 +43,7 @@ Command line: `Nax-StartMenu.exe --show` toggles the menu, and `--exit` stops th
 
 On first start the layout is imported from Start11 (`HKCU\Software\Stardock\Start8\Start8.ini`) when present. The group area's context menu can import it again.
 
-Saving writes a temporary file, flushes it to the disk and then swaps it in, so a crash or power loss cannot leave a half-written layout. Loading keeps everything that is usable: a broken group or tile entry is dropped instead of the whole layout, and a file that cannot be used falls back to `layout.json.bak`. When the file exists but is locked by another program, the menu runs with a temporary layout, does not save over the file, and tries again each time it opens. Because the menu runs elevated, it never writes the layout or the log through a junction or link in its data folder.
+Saving writes a temporary file, flushes it to the disk and then swaps it in, so a crash or power loss cannot leave a half-written layout. Loading keeps everything that is usable: a broken group or tile entry is dropped instead of the whole layout, and a file that cannot be used falls back to `layout.json.bak`. When the file exists but is locked by another program, the menu runs with a temporary layout, does not save over the file, and tries again each time it opens. If the protected folder cannot be created or is not owned by Administrators, the elevated menu moves it aside, and if that fails it keeps the layout in memory only and writes nothing.
 
 ## License
 

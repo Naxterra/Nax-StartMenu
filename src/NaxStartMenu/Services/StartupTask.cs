@@ -124,7 +124,20 @@ internal static class StartupTask
     /// <summary>Needs administrator rights. Returns 0 when the task is gone afterwards, also when it never existed.</summary>
     public static int Unregister()
     {
-        if (!TryReadXml(out _)) return 0;
+        try
+        {
+            WithScheduler(folder => folder.GetTask(TaskName));
+        }
+        catch (COMException ex) when (IsNotFound(ex))
+        {
+            return 0; // already gone
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        {
+            // Access denied or no Task Scheduler service: the task may still exist, so this is not a success.
+            Log.Write($"Checking the scheduled task before removing it failed: {ex.Message}");
+            return ex.HResult == 0 ? -1 : ex.HResult;
+        }
         return Change(folder => folder.DeleteTask(TaskName, 0));
     }
 

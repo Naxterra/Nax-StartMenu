@@ -6,12 +6,15 @@ namespace NaxStartMenu.Services;
 internal static class Log
 {
     private static readonly Lock s_lock = new();
-    private static readonly string s_path = Path.Combine(LayoutStore.DataDirectory, "log.txt");
+    // Follows the data folder, which the elevated menu switches to its protected folder at start.
+    private static string s_path => Path.Combine(LayoutStore.DataDirectory, "log.txt");
 
     public static void Write(string message)
     {
         lock (s_lock)
         {
+            // Without a safe folder the elevated menu writes nothing at all.
+            if (LayoutStore.StorageDisabled) return;
             try
             {
                 Directory.CreateDirectory(LayoutStore.DataDirectory);

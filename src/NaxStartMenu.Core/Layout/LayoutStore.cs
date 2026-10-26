@@ -30,23 +30,36 @@ public enum LayoutLoadStatus
 public sealed record LayoutLoadResult(StartLayout? Layout, LayoutLoadStatus Status, string? BackupPath = null, string? Error = null);
 
 /// <summary>
-/// Reads and writes the layout as JSON in %LOCALAPPDATA%\NaxStartMenu.
+/// Reads and writes the layout as JSON in the data folder: <see cref="SecureDataFolder"/> for the elevated menu,
+/// %LOCALAPPDATA%\NaxStartMenu for an unelevated copy.
 /// </summary>
 /// <remarks>
 /// Saving writes a temporary file, flushes it to the disk and then swaps it in with <see cref="File.Replace(string, string, string?)"/>,
 /// which keeps the previous version as layout.json.bak. Loading is tolerant: a broken group or tile entry is dropped
-/// instead of the whole layout, and a file that cannot be used falls back to the .bak copy. The menu runs elevated in a
-/// folder the user can change, so it refuses to write when the folder or its files are links to somewhere else.
+/// instead of the whole layout, and a file that cannot be used falls back to the .bak copy. The protection against links
+/// comes from the elevated menu's folder, which normal-rights programs cannot change; the link checks here are only a
+/// second line of defence for the unelevated folder.
 /// </remarks>
 public sealed class LayoutStore(string path)
 {
     private static readonly JsonSerializerOptions s_options = new() { WriteIndented = true };
     private const int ReadAttempts = 5;
 
-    public static string DataDirectory { get; } =
+    /// <summary>The unelevated data folder, and the old location of the elevated menu's data before 0.1.1.</summary>
+    public static string LocalDataDirectory { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NaxStartMenu");
 
-    public static LayoutStore Default { get; } = new(Path.Combine(DataDirectory, "layout.json"));
+    /// <summary>Where the layout and the log live; the elevated menu switches this to its secured folder at start.</summary>
+    public static string DataDirectory { get; private set; } = LocalDataDirectory;
+
+    /// <summary>Set when the elevated menu has no safe folder: nothing is read or written, the menu works in memory.</summary>
+    public static bool StorageDisabled { get; private set; }
+
+    public static LayoutStore Default => new(Path.Combine(DataDirectory, "layout.json"));
+
+    public static void UseDataDirectory(string folder) => DataDirectory = folder;
+
+    public static void DisableStorage() => StorageDisabled = true;
 
     public string FilePath { get; } = path;
 
@@ -54,11 +67,15 @@ public sealed class LayoutStore(string path)
 
     public bool Exists => File.Exists(FilePath);
 
-    public LayoutLoadResult Load()
+    /// <param name="quick">Read once without waiting for a locked file (used when the menu opens on the UI thread).</param>
+    public LayoutLoadResult Load(bool quick = false)
     {
+        if (StorageDisabled) return new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, Error: "The data folder is not safe to use.");
+        int attempts = quick ? 1 : ReadAttempts;
         if (!File.Exists(FilePath))
         {
-            StartLayout? previous = TryLoadBackup();
+            if (!TryLoadBackup(attempts, out StartLayout? previous, out string? backupError))
+                return new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, Error: backupError);
             if (previous is null) return new LayoutLoadResult(null, LayoutLoadStatus.Missing);
             Save(previous);
             return new LayoutLoadResult(previous, LayoutLoadStatus.RestoredFromBackup);
@@ -67,7 +84,7 @@ public sealed class LayoutStore(string path)
         string text;
         try
         {
-            text = ReadWithRetry(FilePath);
+            text = ReadWithRetry(FilePath, attempts);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -84,7 +101,9 @@ public sealed class LayoutStore(string path)
         }
 
         string damaged = PreserveDamagedFile();
-        StartLayout? fallback = TryLoadBackup();
+        // A backup that exists but cannot be read right now is not missing: report unreadable so nothing saves over it.
+        if (!TryLoadBackup(attempts, out StartLayout? fallback, out string? fallbackError))
+            return new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, damaged, fallbackError);
         if (fallback is not null)
         {
             Save(fallback);
@@ -96,6 +115,7 @@ public sealed class LayoutStore(string path)
     /// <summary>Writes durably: temporary file, flush to disk, then an atomic swap that keeps the previous version as .bak.</summary>
     public void Save(StartLayout layout)
     {
+        if (StorageDisabled) throw new IOException("The data folder is not safe to use, so the layout is not saved.");
         string folder = Path.GetDirectoryName(FilePath)!;
         Directory.CreateDirectory(folder);
         EnsureNotRedirected(folder);
@@ -123,18 +143,25 @@ public sealed class LayoutStore(string path)
     /// entries that are not text, blank tiles and duplicates are dropped, missing names become empty and missing or
     /// repeated group ids are replaced. Returns null when there is no columns list at all.
     /// </summary>
-    internal static StartLayout? Parse(string text, out bool repaired)
+    public static StartLayout? Parse(string text, out bool repaired)
     {
         repaired = false;
-        JsonNode? root;
         try
         {
-            root = JsonNode.Parse(text);
+            return ParseNodes(text, ref repaired);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException or FormatException)
         {
+            // JsonObject builds its properties lazily, so odd input (for example a repeated property name) can fail
+            // only while the tree is walked. Any such file counts as damaged, never as a reason to stop the menu.
+            repaired = false;
             return null;
         }
+    }
+
+    private static StartLayout? ParseNodes(string text, ref bool repaired)
+    {
+        JsonNode? root = JsonNode.Parse(text);
         if (root is not JsonObject rootObject || rootObject["Columns"] is not JsonArray columns) return null;
 
         var layout = new StartLayout();
@@ -213,21 +240,29 @@ public sealed class LayoutStore(string path)
 
     private static string? TextOf(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    private StartLayout? TryLoadBackup()
+    /// <summary>
+    /// Reads layout.json.bak. Returns false when it exists but cannot be read; true with a null layout when it is missing
+    /// or unusable.
+    /// </summary>
+    private bool TryLoadBackup(int attempts, out StartLayout? layout, out string? error)
     {
-        if (!File.Exists(BackupPath)) return null;
+        layout = null;
+        error = null;
+        if (!File.Exists(BackupPath)) return true;
         try
         {
-            return Parse(ReadWithRetry(BackupPath), out _);
+            layout = Parse(ReadWithRetry(BackupPath, attempts), out _);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null;
+            error = ex.Message;
+            return false;
         }
     }
 
     /// <summary>Backup programs and virus scanners hold files open for a moment; retry briefly before giving up.</summary>
-    private static string ReadWithRetry(string file)
+    private static string ReadWithRetry(string file, int attempts)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -235,7 +270,7 @@ public sealed class LayoutStore(string path)
             {
                 return File.ReadAllText(file);
             }
-            catch (IOException) when (attempt < ReadAttempts)
+            catch (IOException) when (attempt < attempts)
             {
                 Thread.Sleep(200 * attempt);
             }

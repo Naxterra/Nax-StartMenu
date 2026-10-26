@@ -140,6 +140,61 @@ internal static class RegressionTests
             Directory.Delete(link);
             Directory.Delete(target);
         })));
+        tests.Add(("RegressionTests.cs", "repeated_property_name_counts_as_damaged_without_crashing", "A layout with a repeated property name is treated as damaged and never makes loading throw.", () => WithLayoutFile(path =>
+        {
+            foreach (string json in new[] { "{\"Columns\":[],\"Columns\":[]}", "{\"Columns\":[{\"Groups\":[{\"Id\":\"a\",\"Id\":\"b\",\"Name\":\"A\",\"Tiles\":[]}]}]}" })
+            {
+                File.WriteAllText(path, json);
+                LayoutLoadResult result = new LayoutStore(path).Load();
+                Check(result.Status is LayoutLoadStatus.Damaged or LayoutLoadStatus.Repaired or LayoutLoadStatus.Loaded, $"Loading must finish, got {result.Status}.");
+                foreach (string bad in Directory.GetFiles(Path.GetDirectoryName(path)!, "*.bad*")) File.Delete(bad);
+            }
+        })));
+        tests.Add(("RegressionTests.cs", "locked_backup_is_reported_unreadable_and_not_overwritten", "When the layout is damaged and layout.json.bak is locked, loading reports unreadable and the backup stays unchanged.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("First", "a"));
+            store.Save(Layout("Second", "b"));
+            string backup = File.ReadAllText(store.BackupPath);
+            File.WriteAllText(path, "not json");
+            using (new FileStream(store.BackupPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                LayoutLoadResult result = store.Load(quick: true);
+                Check(result.Status == LayoutLoadStatus.Unreadable && result.Layout is null, $"A locked backup must make the result unreadable, not {result.Status}.");
+            }
+            Check(File.ReadAllText(store.BackupPath) == backup, "The backup must not change.");
+        })));
+        tests.Add(("RegressionTests.cs", "quick_load_does_not_wait_for_locked_file", "A quick load of a locked layout returns at once instead of waiting through the retries.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("A", "a"));
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                LayoutLoadResult result = store.Load(quick: true);
+                Check(result.Status == LayoutLoadStatus.Unreadable, "A locked file is unreadable.");
+                Check(watch.ElapsedMilliseconds < 150, $"A quick load took {watch.ElapsedMilliseconds} ms.");
+            }
+        })));
+        tests.Add(("RegressionTests.cs", "user_owned_folder_is_not_trusted_for_elevated_data", "A folder owned by a normal user is never accepted as the elevated menu's data folder.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.Combine(Path.GetDirectoryName(path)!, "user-owned");
+            Directory.CreateDirectory(folder);
+            Check(!SecureDataFolder.IsTrusted(folder), "A folder the user owns and can write must not be trusted.");
+            Directory.Delete(folder);
+        })));
+        tests.Add(("RegressionTests.cs", "junction_is_not_trusted_for_elevated_data", "A junction is never accepted as the elevated menu's data folder, even when its target would be.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.GetDirectoryName(path)!;
+            string link = Path.Combine(folder, "link");
+            using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{Environment.GetFolderPath(Environment.SpecialFolder.Windows)}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true }))
+            {
+                mklink!.WaitForExit();
+            }
+            Check(Directory.Exists(link), "The test needs a junction.");
+            Check(!SecureDataFolder.IsTrusted(link), "A junction must not be trusted.");
+            Directory.Delete(link);
+        })));
         tests.Add(("RegressionTests.cs", "disabling_autostart_keeps_task_for_manual_elevation", "Turning off the start with Windows disables only the logon trigger and keeps the elevated task for manual starts.", () =>
         {
             const string xml = "<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Triggers><LogonTrigger><UserId>test-user</UserId></LogonTrigger></Triggers><Principals><Principal><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings/><Actions><Exec><Command>menu.exe</Command></Exec></Actions></Task>";

@@ -16,7 +16,9 @@
 - A single broken entry in the layout no longer discards every group. Entries that are not text are dropped, and duplicate tiles within a group are removed.
 - Importing from Start11 and removing a group now keep a dated copy of the previous layout (the last five of each).
 - If starting the menu fails, the process now exits instead of keeping the single-instance lock without a window, hooks or events.
-- The elevated menu no longer writes the layout or the log through a junction or link in its data folder.
+- The elevated menu now keeps its layout and log in `%ProgramData%\NaxStartMenu\<user SID>`, a folder owned by Administrators that the user can only read, instead of the user-writable `%LOCALAPPDATA%\NaxStartMenu`. A normal-rights program can therefore no longer redirect the elevated menu's file writes with a junction. The layout is moved there once, and a folder in that place that is not owned by Administrators is moved aside.
+- A layout file with a repeated property name no longer stops the menu from starting, and a briefly locked `layout.json.bak` is no longer treated as missing and overwritten.
+- While the layout file is locked, opening the menu no longer waits for retries, and discarded temporary changes are written to the log.
 - The scheduled task is now read and written through the Task Scheduler interface instead of `schtasks.exe` and a temporary XML file in the user's writable temp folder. This also fixes non-ASCII account names and keeps the menu from waiting for a separate process. The task restarts the menu up to three times if it crashes.
 - "Als Administrator ausführen" and Ctrl+Shift launches now go through Explorer, so Windows shows its normal UAC prompt instead of the elevated menu passing on its rights silently.
 - A click at the Start button's position no longer opens the menu while a fullscreen game or video covers the taskbar there.

@@ -41,6 +41,7 @@ public sealed partial class MenuWindow : Window
 
     private StartLayout _layout;
     private bool _layoutUnavailable;
+    private bool _unsavedTemporaryChanges;
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
     private List<object> _allRows = [];
@@ -274,12 +275,12 @@ public sealed partial class MenuWindow : Window
     /// Loads the layout. When the file exists but cannot be read (locked by a backup or sync program), the menu runs with
     /// a temporary layout, never saves over the real file, and tries again each time it opens.
     /// </summary>
-    private StartLayout LoadLayout()
+    private StartLayout LoadLayout(bool quick = false)
     {
         LayoutLoadResult result;
         try
         {
-            result = _store.Load();
+            result = _store.Load(quick);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -304,19 +305,28 @@ public sealed partial class MenuWindow : Window
         return layout;
     }
 
-    /// <summary>Retries a layout that could not be read at start; called when the menu opens.</summary>
+    /// <summary>
+    /// Retries a layout that could not be read at start; called when the menu opens. It reads once without waiting, so
+    /// the menu never stalls while the file stays locked.
+    /// </summary>
     private void RetryUnavailableLayout()
     {
-        if (!_layoutUnavailable) return;
-        StartLayout layout = LoadLayout();
+        if (!_layoutUnavailable || LayoutStore.StorageDisabled) return;
+        StartLayout layout = LoadLayout(quick: true);
         if (_layoutUnavailable) return;
+        if (_unsavedTemporaryChanges) Log.Write("Changes made while the layout could not be read were discarded; the saved layout is shown again.");
+        _unsavedTemporaryChanges = false;
         _layout = layout;
         RenderGroups();
     }
 
     private void SaveLayout()
     {
-        if (_layoutUnavailable) return; // never overwrite a layout that could not be read
+        if (_layoutUnavailable)
+        {
+            _unsavedTemporaryChanges = true; // never overwrite a layout that could not be read
+            return;
+        }
         try
         {
             _store.Save(_layout);
@@ -334,7 +344,7 @@ public sealed partial class MenuWindow : Window
         if (_layoutUnavailable) return;
         try
         {
-            string copy = Path.Combine(LayoutStore.DataDirectory, $"layout.before-{reason}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            string copy = Path.Combine(LayoutStore.DataDirectory, $"layout.before-{reason}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.json");
             if (LayoutStore.IsRedirected(LayoutStore.DataDirectory) || LayoutStore.IsRedirected(copy)) return;
             if (_store.Exists) File.Copy(_store.FilePath, copy, overwrite: false);
             foreach (string old in Directory.GetFiles(LayoutStore.DataDirectory, $"layout.before-{reason}-*.json").OrderDescending().Skip(5)) File.Delete(old);
