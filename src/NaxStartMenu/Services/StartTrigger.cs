@@ -185,9 +185,10 @@ internal sealed class StartTrigger : IDisposable
             else if (up)
             {
                 bool alone = _win.OnWinUp();
-                if (alone && Enabled)
+                // If Windows did not take the replacement events (desktop switch, UAC prompt), the real release must pass
+                // on, or the Windows key would stay logically pressed and turn the next keys into shortcuts.
+                if (alone && Enabled && SendMaskedWinUp((ushort)vk))
                 {
-                    SendMaskedWinUp((ushort)vk);
                     Raise(TriggerSource.WinKey, null);
                     return 1;
                 }
@@ -261,7 +262,7 @@ internal sealed class StartTrigger : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Write("Outside-click handler failed: " + ex);
+            ThreadPool.QueueUserWorkItem(_ => Log.Write("Outside-click handler failed: " + ex));
         }
     }
 
@@ -274,13 +275,14 @@ internal sealed class StartTrigger : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Write("Trigger handler failed: " + ex);
+            ThreadPool.QueueUserWorkItem(_ => Log.Write("Trigger handler failed: " + ex));
         }
     }
 
     private static bool IsPressed(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    private static void SendMaskedWinUp(ushort winVk)
+    /// <summary>Sends the mask key and a replacement Win-up; false when Windows did not insert all three events.</summary>
+    private static bool SendMaskedWinUp(ushort winVk)
     {
         Input[] inputs =
         [
@@ -288,8 +290,12 @@ internal sealed class StartTrigger : IDisposable
             new() { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = VkMask, Flags = KeyEventFKeyUp, ExtraInfo = Marker } },
             new() { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = winVk, Flags = KeyEventFKeyUp, ExtraInfo = Marker } },
         ];
-        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) != inputs.Length)
-            Log.Write("SendInput for the Win mask failed: " + Marshal.GetLastWin32Error());
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        if (sent == inputs.Length) return true;
+        int error = Marshal.GetLastWin32Error();
+        // Logging writes a file, which a hook callback must never wait for.
+        ThreadPool.QueueUserWorkItem(_ => Log.Write($"SendInput for the Win mask inserted {sent} of {inputs.Length} events (error {error}); the real release was passed on."));
+        return false;
     }
 
     /// <summary>On a taskbar Start button, and never inside the open menu (which may overlap the taskbar area).</summary>

@@ -33,23 +33,112 @@ internal static class RegressionTests
         {
             const string json = "{\"Columns\":[{\"Groups\":[{\"Id\":\"nax\",\"Name\":\"Nax\",\"Tiles\":null},{\"Id\":\"tools\",\"Name\":\"Tools\",\"Tiles\":[\"keep\"]},null]},null]}";
             File.WriteAllText(path, json);
-            var store = new LayoutStore(path);
-            StartLayout layout = store.Load() ?? throw new Exception("The recoverable layout must be loaded.");
-            Check(layout.FindGroup("nax")?.Tiles.Count == 0, "The Nax group must survive its damaged tiles collection.");
-            Check(layout.FindGroup("tools")?.Tiles.Single() == "keep", "Undamaged groups must retain their tiles.");
-            Check(File.ReadAllText(store.RecoveryBackupPath!) == json, "The backup must contain the original bytes as text.");
-            Check(new LayoutStore(path).Load()?.AllGroups.Count() == 2, "The repaired groups must survive a restart.");
+            LayoutLoadResult result = new LayoutStore(path).Load();
+            Check(result.Status == LayoutLoadStatus.Repaired, $"The layout must be repaired, not {result.Status}.");
+            Check(result.Layout!.FindGroup("nax")?.Tiles.Count == 0, "The Nax group must survive its damaged tiles collection.");
+            Check(result.Layout.FindGroup("tools")?.Tiles.Single() == "keep", "Undamaged groups must retain their tiles.");
+            Check(File.ReadAllText(result.BackupPath!) == json, "The backup must contain the original text.");
+            LayoutLoadResult again = new LayoutStore(path).Load();
+            Check(again.Status == LayoutLoadStatus.Loaded && again.Layout!.AllGroups.Count() == 2, "The repaired groups must survive a restart.");
         })));
         tests.Add(("RegressionTests.cs", "repeated_layout_damage_never_overwrites_previous_backup", "Each damaged layout file gets its own backup, so an older backup is never overwritten.", () => WithLayoutFile(path =>
         {
             File.WriteAllText(path, "{\"Columns\":null}");
-            var first = new LayoutStore(path);
-            Check(first.Load() is null && File.Exists(first.RecoveryBackupPath), "An unusable layout must be backed up before fallback.");
+            LayoutLoadResult first = new LayoutStore(path).Load();
+            Check(first.Status == LayoutLoadStatus.Damaged && File.Exists(first.BackupPath), "An unusable layout must be backed up.");
             File.WriteAllText(path, "null");
-            var second = new LayoutStore(path);
-            Check(second.Load() is null, "A null document must use the fallback.");
-            Check(first.RecoveryBackupPath != second.RecoveryBackupPath, "Each damaged original must get its own backup.");
-            Check(File.ReadAllText(first.RecoveryBackupPath!) == "{\"Columns\":null}", "The first backup must remain unchanged.");
+            LayoutLoadResult second = new LayoutStore(path).Load();
+            Check(second.Status == LayoutLoadStatus.Damaged, "A null document is damaged.");
+            Check(first.BackupPath != second.BackupPath, "Each damaged original must get its own backup.");
+            Check(File.ReadAllText(first.BackupPath!) == "{\"Columns\":null}", "The first backup must remain unchanged.");
+        })));
+        tests.Add(("RegressionTests.cs", "locked_layout_file_is_reported_unreadable_and_left_unchanged", "A layout file held open by another program is reported as unreadable, and nothing is written or backed up.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("Nax", "a"));
+            string before = File.ReadAllText(path);
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                LayoutLoadResult result = store.Load();
+                Check(result.Status == LayoutLoadStatus.Unreadable && result.Layout is null, $"A locked file must be unreadable, not {result.Status}.");
+            }
+            Check(File.ReadAllText(path) == before, "The locked file must not change.");
+            Check(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.bad*").Length == 0, "A locked file is not damaged and must not be backed up.");
+        })));
+        tests.Add(("RegressionTests.cs", "wrongly_typed_tile_is_dropped_and_other_groups_kept", "A tile entry that is not text is dropped, and its group and all other groups stay.", () => WithLayoutFile(path =>
+        {
+            File.WriteAllText(path, "{\"Columns\":[{\"Groups\":[{\"Id\":\"a\",\"Name\":\"A\",\"Tiles\":[\"y\",5]},{\"Id\":\"b\",\"Name\":\"B\",\"Tiles\":[\"z\"]}]}]}");
+            LayoutLoadResult result = new LayoutStore(path).Load();
+            Check(result.Status == LayoutLoadStatus.Repaired, $"The layout must be repaired, not {result.Status}.");
+            Check(string.Join(',', result.Layout!.FindGroup("a")!.Tiles) == "y", "Only the number must be dropped from group A.");
+            Check(string.Join(',', result.Layout.FindGroup("b")!.Tiles) == "z", "Group B must be untouched.");
+        })));
+        tests.Add(("RegressionTests.cs", "duplicate_tiles_in_group_are_removed_on_load", "A group that lists the same app twice keeps it once.", () => WithLayoutFile(path =>
+        {
+            File.WriteAllText(path, "{\"Columns\":[{\"Groups\":[{\"Id\":\"a\",\"Name\":\"A\",\"Tiles\":[\"w\",\"w\",\"x\"]}]}]}");
+            LayoutLoadResult result = new LayoutStore(path).Load();
+            Check(string.Join(',', result.Layout!.FindGroup("a")!.Tiles) == "w,x", "The duplicate must be removed.");
+        })));
+        tests.Add(("RegressionTests.cs", "save_keeps_previous_version_and_leaves_no_temp_file", "Saving keeps the previous layout as layout.json.bak and leaves no temporary file behind.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("First", "a"));
+            store.Save(Layout("Second", "b"));
+            Check(File.ReadAllText(path).Contains("Second"), "The new layout must be saved.");
+            Check(File.ReadAllText(store.BackupPath).Contains("First"), "The previous layout must be in the .bak file.");
+            Check(!File.Exists(path + ".tmp"), "No temporary file may remain.");
+        })));
+        tests.Add(("RegressionTests.cs", "unusable_layout_falls_back_to_previous_version", "When the layout file is unusable, the previous version from layout.json.bak is restored and the broken file is kept.", () => WithLayoutFile(path =>
+        {
+            var store = new LayoutStore(path);
+            store.Save(Layout("First", "a"));
+            store.Save(Layout("Second", "b"));
+            File.WriteAllText(path, new string('\0', 64));
+            LayoutLoadResult result = store.Load();
+            Check(result.Status == LayoutLoadStatus.RestoredFromBackup, $"The previous version must be restored, not {result.Status}.");
+            Check(result.Layout!.AllGroups.Single().Name == "First", "The restored layout must be the previous version.");
+            Check(File.Exists(result.BackupPath), "The broken file must be kept.");
+        })));
+        tests.Add(("RegressionTests.cs", "failed_save_leaves_no_temp_file", "A save that cannot replace the layout file throws and leaves no temporary file behind.", () => WithLayoutFile(path =>
+        {
+            Directory.CreateDirectory(path); // a folder where the file should be makes the final step fail
+            bool failed = false;
+            try
+            {
+                new LayoutStore(path).Save(Layout("A", "a"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed = true;
+            }
+            Check(failed, "The save must fail.");
+            Check(!File.Exists(path + ".tmp"), "No temporary file may remain.");
+            Directory.Delete(path);
+        })));
+        tests.Add(("RegressionTests.cs", "layout_folder_that_is_a_link_is_never_written", "When the layout folder is a junction to another folder, saving refuses and nothing is written there.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.GetDirectoryName(path)!;
+            string target = Path.Combine(folder, "target");
+            string link = Path.Combine(folder, "link");
+            Directory.CreateDirectory(target);
+            using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true }))
+            {
+                mklink!.WaitForExit();
+            }
+            Check(Directory.Exists(link) && LayoutStore.IsRedirected(link), "The test needs a junction.");
+            bool refused = false;
+            try
+            {
+                new LayoutStore(Path.Combine(link, "layout.json")).Save(Layout("A", "a"));
+            }
+            catch (IOException)
+            {
+                refused = true;
+            }
+            Check(refused, "Saving through a junction must be refused.");
+            Check(Directory.GetFiles(target).Length == 0, "Nothing may be written into the junction's target.");
+            Directory.Delete(link);
+            Directory.Delete(target);
         })));
         tests.Add(("RegressionTests.cs", "disabling_autostart_keeps_task_for_manual_elevation", "Turning off the start with Windows disables only the logon trigger and keeps the elevated task for manual starts.", () =>
         {
@@ -82,6 +171,13 @@ internal static class RegressionTests
         }));
     }
 
+    private static StartLayout Layout(string groupName, params string[] tiles)
+    {
+        StartLayout layout = StartLayout.CreateEmpty(groupName);
+        layout.AllGroups.Single().Tiles.AddRange(tiles);
+        return layout;
+    }
+
     private static void WithLayoutFile(Action<string> test)
     {
         string directory = Path.Combine(AppContext.BaseDirectory, "layout-test-" + Guid.NewGuid().ToString("N"));
@@ -92,8 +188,7 @@ internal static class RegressionTests
         }
         finally
         {
-            foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
-            Directory.Delete(directory);
+            Directory.Delete(directory, recursive: true);
         }
     }
 

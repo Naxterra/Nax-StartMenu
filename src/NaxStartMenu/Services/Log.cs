@@ -15,6 +15,8 @@ internal static class Log
             try
             {
                 Directory.CreateDirectory(LayoutStore.DataDirectory);
+                // The menu runs elevated in a folder the user can change: never write through a link to somewhere else.
+                if (LayoutStore.IsRedirected(LayoutStore.DataDirectory) || LayoutStore.IsRedirected(s_path) || LayoutStore.IsRedirected(s_path + ".old")) return;
                 var file = new FileInfo(s_path);
                 if (file.Exists && file.Length > 1_000_000) File.Move(s_path, s_path + ".old", overwrite: true);
                 File.AppendAllText(s_path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}");

@@ -28,6 +28,21 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        try
+        {
+            Start();
+        }
+        catch (Exception ex)
+        {
+            // Without this the process would keep the single-instance lock with no window, hooks or events, and every
+            // later start or --show would wait in vain. Exiting releases the lock so the next start can work.
+            Log.Write("Starting the menu failed: " + ex);
+            Shutdown();
+        }
+    }
+
+    private void Start()
+    {
         // Long blocking garbage collections pause the hook thread too, and a hook that misses the system timeout is
         // removed by Windows; avoid blocking full collections where possible.
         System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;

@@ -217,6 +217,9 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr WindowFromPoint(Point point);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct LastInputInfo
     {

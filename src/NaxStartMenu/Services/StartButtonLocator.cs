@@ -16,11 +16,13 @@ internal sealed class StartButtonLocator : IDisposable
     private const int UiaAutomationIdPropertyId = 30011;
     private const int UiaBoundingRectanglePropertyId = 30001;
     private const int TreeScopeDescendants = 4;
-    private static readonly TimeSpan s_interval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan s_interval = TimeSpan.FromMilliseconds(500);
+    private const uint GaRoot = 2;
 
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _stop = new();
     private volatile Rect[] _buttons = [];
+    private bool _loggedFailure;
 
     public StartButtonLocator()
     {
@@ -61,7 +63,9 @@ internal sealed class StartButtonLocator : IDisposable
                         if (button is null || !TryGetRect(button, out rect)) continue;
                         cached[taskbar] = button;
                     }
-                    if (rect.Width > 0 && rect.Height > 0) found.Add(rect);
+                    // Only while the taskbar is really on top at the button: a fullscreen game or video covering it keeps
+                    // its clicks there.
+                    if (rect.Width > 0 && rect.Height > 0 && IsTaskbarOnTop(taskbar, rect)) found.Add(rect);
                 }
                 foreach (IntPtr gone in cached.Keys.Where(window => !IsWindow(window)).ToList()) cached.Remove(gone);
                 _buttons = [.. found];
@@ -70,9 +74,29 @@ internal sealed class StartButtonLocator : IDisposable
             {
                 // Explorer restarting; try again next round.
                 cached.Clear();
+                _buttons = [];
+            }
+            catch (Exception ex)
+            {
+                // Anything else must not end the whole menu from this background thread; stop matching clicks and retry.
+                cached.Clear();
+                _buttons = [];
+                if (!_loggedFailure)
+                {
+                    _loggedFailure = true;
+                    Log.Write("Locating the Start button failed: " + ex);
+                }
             }
         }
         while (!_stop.Wait(s_interval));
+    }
+
+    /// <summary>Whether the window at the button's center belongs to this taskbar (not a window covering it).</summary>
+    private static bool IsTaskbarOnTop(IntPtr taskbar, Rect button)
+    {
+        var center = new Point { X = button.Left + button.Width / 2, Y = button.Top + button.Height / 2 };
+        IntPtr hit = WindowFromPoint(center);
+        return hit != IntPtr.Zero && GetAncestor(hit, GaRoot) == taskbar;
     }
 
     private static IEnumerable<IntPtr> Taskbars()

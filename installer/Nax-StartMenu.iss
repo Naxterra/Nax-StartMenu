@@ -71,7 +71,9 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: 
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExeName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopMenu"
-Filename: "{app}\{#AppExeName}"; Parameters: "--unregister-task"; WorkingDir: "{app}"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
+; Removed with schtasks directly, so uninstalling works even when the app itself can no longer start (for example
+; without a .NET runtime).
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""{#TaskName}"" /f"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
 
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);

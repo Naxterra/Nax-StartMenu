@@ -40,6 +40,7 @@ public sealed partial class MenuWindow : Window
     private readonly int _iconPixels;
 
     private StartLayout _layout;
+    private bool _layoutUnavailable;
     private List<AppEntry> _sortedApps = [];
     private List<AppEntry> _catalogSnapshot = [];
     private List<object> _allRows = [];
@@ -140,6 +141,7 @@ public sealed partial class MenuWindow : Window
 
     private void ShowMenu(TriggerEvent trigger)
     {
+        RetryUnavailableLayout();
         PositionFor(trigger);
         _lastTrigger = trigger;
         _visible = true;
@@ -199,19 +201,15 @@ public sealed partial class MenuWindow : Window
 
     /// <summary>
     /// Windows only lets a process take the foreground if it produced the last input. The hook swallowed that input, so
-    /// an empty mouse event is sent first (PowerToys Run does the same); an Alt tap is the fallback. No thread input is
-    /// attached, so a hung foreground app cannot block this window.
+    /// an empty mouse event is sent first (PowerToys Run does the same). There is no Alt-tap fallback, because a failed one
+    /// leaves the previous app in its menu-bar mode, and no thread input is attached, so a hung foreground app cannot block
+    /// this window. If Windows still refuses, the menu shows without focus and an outside click still closes it.
     /// </summary>
     private bool ForceForeground()
     {
         int size = System.Runtime.InteropServices.Marshal.SizeOf<Input>();
         SendInput(1, [new Input { Type = InputMouse }], size);
         SetForegroundWindow(_hwnd);
-        if (GetForegroundWindow() == _hwnd) return true;
-
-        SendInput(1, [new Input { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = VkMenu, ExtraInfo = StartTrigger.Marker } }], size);
-        SetForegroundWindow(_hwnd);
-        SendInput(1, [new Input { Type = InputKeyboard, Keyboard = new KeybdInput { Vk = VkMenu, Flags = KeyEventFKeyUp, ExtraInfo = StartTrigger.Marker } }], size);
         return GetForegroundWindow() == _hwnd;
     }
 
@@ -272,23 +270,53 @@ public sealed partial class MenuWindow : Window
 
     // ---------------------------------------------------------------- layout persistence
 
+    /// <summary>
+    /// Loads the layout. When the file exists but cannot be read (locked by a backup or sync program), the menu runs with
+    /// a temporary layout, never saves over the real file, and tries again each time it opens.
+    /// </summary>
     private StartLayout LoadLayout()
     {
-        StartLayout? layout = _store.Load();
-        if (_store.RecoveryBackupPath is { } backup) Log.Write($"The damaged layout was preserved at {backup}.");
-        if (layout is not null)
+        LayoutLoadResult result;
+        try
         {
-            Log.Write("Loaded layout: " + Describe(layout));
+            result = _store.Load();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result = new LayoutLoadResult(null, LayoutLoadStatus.Unreadable, Error: ex.Message);
+        }
+        if (result.BackupPath is { } backup) Log.Write($"The damaged layout was preserved at {backup}.");
+        _layoutUnavailable = result.Status == LayoutLoadStatus.Unreadable;
+        if (_layoutUnavailable)
+        {
+            Log.Write($"The layout could not be read ({result.Error}). Changes are not saved until it can be read again.");
+            return StartLayout.CreateEmpty(Loc.NewGroup);
+        }
+        if (result.Layout is { } layout)
+        {
+            Log.Write($"Loaded layout ({result.Status}): " + Describe(layout));
             return layout;
         }
         layout = Start11Import.FromRegistry() ?? StartLayout.CreateEmpty(Loc.NewGroup);
-        Log.Write($"Created layout with {layout.AllGroups.Count()} groups (Start11 import: {Start11Import.IsAvailable()})");
-        _store.Save(layout);
+        Log.Write($"Created layout with {layout.AllGroups.Count()} groups (Start11 import: {Start11Import.IsAvailable()}, previous file: {result.Status})");
+        _layout = layout;
+        SaveLayout();
         return layout;
+    }
+
+    /// <summary>Retries a layout that could not be read at start; called when the menu opens.</summary>
+    private void RetryUnavailableLayout()
+    {
+        if (!_layoutUnavailable) return;
+        StartLayout layout = LoadLayout();
+        if (_layoutUnavailable) return;
+        _layout = layout;
+        RenderGroups();
     }
 
     private void SaveLayout()
     {
+        if (_layoutUnavailable) return; // never overwrite a layout that could not be read
         try
         {
             _store.Save(_layout);
@@ -297,6 +325,23 @@ public sealed partial class MenuWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Write("Saving the layout failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>Keeps a dated copy before a change that replaces or removes a lot (import, removing a group).</summary>
+    private void BackUpLayout(string reason)
+    {
+        if (_layoutUnavailable) return;
+        try
+        {
+            string copy = Path.Combine(LayoutStore.DataDirectory, $"layout.before-{reason}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            if (LayoutStore.IsRedirected(LayoutStore.DataDirectory) || LayoutStore.IsRedirected(copy)) return;
+            if (_store.Exists) File.Copy(_store.FilePath, copy, overwrite: false);
+            foreach (string old in Directory.GetFiles(LayoutStore.DataDirectory, $"layout.before-{reason}-*.json").OrderDescending().Skip(5)) File.Delete(old);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"Backing up the layout before {reason} failed: {ex.Message}");
         }
     }
 
@@ -364,7 +409,7 @@ public sealed partial class MenuWindow : Window
             _allRows.Add(_items[app.Id]);
         }
         ApplySearch();
-        if (_drag is null) RenderGroups(); // names update through bindings; a drag must keep its elements
+        if (_drag is null && _renaming is null) RenderGroups(); // names update through bindings; a drag or rename must keep its elements
 
         foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
         foreach (AppEntry app in _sortedApps) RequestIcon(_items[app.Id], urgent: false);
@@ -644,6 +689,7 @@ public sealed partial class MenuWindow : Window
             flyout.Items.Add(MenuItem(Loc.ImportStart11, "", () =>
             {
                 if (Start11Import.FromRegistry() is not { } imported) return;
+                BackUpLayout("import");
                 _layout = imported;
                 SaveLayout();
                 RenderGroups();

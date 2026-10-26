@@ -40,9 +40,11 @@ public static class AppLauncher
 
     public static void Launch(string appId, bool asAdministrator)
     {
-        if (IsElevated && !asAdministrator)
+        // From the elevated menu every launch goes through Explorer. A normal launch then runs with normal rights, and
+        // "run as administrator" shows the usual UAC prompt instead of silently passing on the menu's own rights.
+        if (IsElevated)
         {
-            UnelevatedLauncher.ShellExecute(AppCatalog.AppsFolderPath(appId));
+            UnelevatedLauncher.ShellExecute(AppCatalog.AppsFolderPath(appId), verb: asAdministrator ? "runas" : null);
             return;
         }
         Marshal.ThrowExceptionForHR(ShellNative.SHCreateItemFromParsingName(AppCatalog.AppsFolderPath(appId), IntPtr.Zero, ShellNative.IidShellItem, out IShellItem item));

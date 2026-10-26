@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32;
@@ -12,7 +12,10 @@ namespace NaxStartMenu.Services;
 /// </summary>
 /// <remarks>
 /// Elevation matters because Windows does not call the low-level hooks of a normal process while an elevated window has
-/// the focus. The task only ever points at the copy in Program Files, which normal processes cannot replace.
+/// the focus. The task only ever points at the copy in Program Files, which normal processes cannot replace. The task is
+/// read and written through the Task Scheduler COM interface: the definition goes to the service as text, never through
+/// a file in the user's writable temp folder that another program could swap before it is read, and there is no console
+/// output to decode.
 /// </remarks>
 internal static class StartupTask
 {
@@ -20,21 +23,46 @@ internal static class StartupTask
     public const string RegisterArgument = "--register-task";
     public const string UnregisterArgument = "--unregister-task";
     private const string LegacyRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const int TaskCreateOrUpdate = 6;
+    private const int TaskLogonInteractiveToken = 3;
 
-    public static bool IsRegistered() => RunSchtasks($"/query /tn \"{TaskName}\"") == 0;
+    public static bool IsRegistered() => TryReadXml(out _);
 
     public static bool IsAutostartEnabled() => TryReadXml(out string xml) && StartupTaskDefinition.StartsAtLogon(xml);
 
+    /// <summary>Turns the logon trigger on or off. Needs administrator rights.</summary>
     public static bool SetAutostart(bool enabled)
     {
-        if (!TryReadXml(out string xml)) return Register(Environment.ProcessPath!, enabled) == 0;
-        return RegisterXml(StartupTaskDefinition.SetStartsAtLogon(xml, enabled)) == 0;
+        if (TryReadXml(out string xml)) return RegisterXml(StartupTaskDefinition.SetStartsAtLogon(xml, enabled)) == 0;
+        // Only the installed copy may become the target of an elevated task; a copy elsewhere could be replaced.
+        if (!IsInstalledPath(Environment.ProcessPath))
+        {
+            Log.Write("The start with Windows can only be set up for the copy installed in Program Files.");
+            return false;
+        }
+        return Register(Environment.ProcessPath!, enabled) == 0;
     }
 
     /// <summary>Starts the task (the elevated copy) from a normal process. Returns false when that is not possible.</summary>
-    public static bool Run() => RunSchtasks($"/run /tn \"{TaskName}\"") == 0;
+    public static bool Run()
+    {
+        try
+        {
+            return WithScheduler(folder =>
+            {
+                dynamic task = folder.GetTask(TaskName);
+                task.Run(null);
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        {
+            if (ex is not COMException com || !IsNotFound(com)) Log.Write($"Starting the scheduled task failed: {ex.Message}");
+            return false;
+        }
+    }
 
-    /// <summary>Needs administrator rights.</summary>
+    /// <summary>Needs administrator rights. Returns 0 on success, otherwise the error code.</summary>
     public static int Register(string exePath, bool? autostart = null)
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -74,6 +102,10 @@ internal static class StartupTask
                 <Enabled>true</Enabled>
                 <Hidden>false</Hidden>
                 <RunOnlyIfIdle>false</RunOnlyIfIdle>
+                <RestartOnFailure>
+                  <Interval>PT1M</Interval>
+                  <Count>3</Count>
+                </RestartOnFailure>
                 <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
                 <Priority>4</Priority>
               </Settings>
@@ -89,24 +121,12 @@ internal static class StartupTask
         return code;
     }
 
-    private static bool TryReadXml(out string xml) => RunSchtasks($"/query /tn \"{TaskName}\" /xml", out xml) == 0;
-
-    private static int RegisterXml(string xml)
+    /// <summary>Needs administrator rights. Returns 0 when the task is gone afterwards, also when it never existed.</summary>
+    public static int Unregister()
     {
-        string file = Path.Combine(Path.GetTempPath(), $"Nax-StartMenu-task-{Guid.NewGuid():N}.xml");
-        File.WriteAllText(file, xml, System.Text.Encoding.Unicode);
-        try
-        {
-            return RunSchtasks($"/create /tn \"{TaskName}\" /xml \"{file}\" /f");
-        }
-        finally
-        {
-            File.Delete(file);
-        }
+        if (!TryReadXml(out _)) return 0;
+        return Change(folder => folder.DeleteTask(TaskName, 0));
     }
-
-    /// <summary>Needs administrator rights.</summary>
-    public static int Unregister() => RunSchtasks($"/delete /tn \"{TaskName}\" /f");
 
     /// <summary>An older build could autostart unelevated through the Run key; the task replaces that.</summary>
     public static void RemoveLegacyRunEntry()
@@ -115,25 +135,72 @@ internal static class StartupTask
         key?.DeleteValue(TaskName, throwOnMissingValue: false);
     }
 
-    private static int RunSchtasks(string arguments)
-        => RunSchtasks(arguments, out _);
-
-    private static int RunSchtasks(string arguments, out string output)
+    internal static bool IsInstalledPath(string? path)
     {
-        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), arguments)
-        {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        using Process process = Process.Start(info)!;
-        Task<string> error = process.StandardError.ReadToEndAsync();
-        output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        string errorText = error.GetAwaiter().GetResult();
-        if (process.ExitCode != 0 && !arguments.StartsWith("/query", StringComparison.Ordinal))
-            Log.Write($"schtasks {arguments} failed ({process.ExitCode}): {errorText.Trim()} {output.Trim()}");
-        return process.ExitCode;
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        return path?.StartsWith(programFiles + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true;
     }
+
+    private static bool TryReadXml(out string xml)
+    {
+        try
+        {
+            xml = WithScheduler(folder => (string)folder.GetTask(TaskName).Xml);
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        {
+            xml = "";
+            return false;
+        }
+    }
+
+    private static int RegisterXml(string xml)
+    {
+        // The principal (user and highest rights) comes from the definition itself.
+        return Change(folder => folder.RegisterTask(TaskName, xml, TaskCreateOrUpdate, null, null, TaskLogonInteractiveToken, null));
+    }
+
+    /// <summary>Runs a change and returns 0, or logs the failure and returns its error code.</summary>
+    private static int Change(Action<dynamic> change)
+    {
+        try
+        {
+            WithScheduler(folder =>
+            {
+                change(folder);
+                return 0;
+            });
+            return 0;
+        }
+        catch (COMException ex)
+        {
+            Log.Write($"The scheduled task could not be changed: {ex.Message} (0x{ex.HResult:X8})");
+            return ex.HResult == 0 ? -1 : ex.HResult;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Log.Write($"The scheduled task could not be changed: {ex.Message}");
+            return 5;
+        }
+    }
+
+    /// <summary>Connects to the Task Scheduler service and runs <paramref name="action"/> on the root task folder.</summary>
+    private static T WithScheduler<T>(Func<dynamic, T> action)
+    {
+        Type type = Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!;
+        dynamic service = Activator.CreateInstance(type)!;
+        try
+        {
+            service.Connect();
+            return action(service.GetFolder(@""));
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(service);
+        }
+    }
+
+    private static bool IsNotFound(COMException ex) => ex.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003);
+
 }

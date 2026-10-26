@@ -10,5 +10,19 @@
 - Dragging an already pinned app from the app list now places it exactly where its placeholder appears.
 - Damaged layout collections now recover without dropping intact groups, and each original damaged file receives its own backup.
 - Pressing Escape while renaming a group now cancels the rename without also closing the menu.
-- Setup now reports a failed task registration or task start instead of silently finishing with a broken startup configuration.
+- Setup now reports a failed task registration or a failed request to start the task instead of silently finishing with a broken startup configuration. Windows only confirms that the start was requested, not that the menu is running.
+- Saving the layout now flushes it to the disk before swapping it in and keeps the previous version as `layout.json.bak`. A power loss right after a change can no longer leave an empty layout, and an unusable layout falls back to the previous version.
+- A layout file that another program holds open no longer stops the menu from starting. The menu runs with a temporary layout, never saves over the locked file and loads the real one at the next open.
+- A single broken entry in the layout no longer discards every group. Entries that are not text are dropped, and duplicate tiles within a group are removed.
+- Importing from Start11 and removing a group now keep a dated copy of the previous layout (the last five of each).
+- If starting the menu fails, the process now exits instead of keeping the single-instance lock without a window, hooks or events.
+- The elevated menu no longer writes the layout or the log through a junction or link in its data folder.
+- The scheduled task is now read and written through the Task Scheduler interface instead of `schtasks.exe` and a temporary XML file in the user's writable temp folder. This also fixes non-ASCII account names and keeps the menu from waiting for a separate process. The task restarts the menu up to three times if it crashes.
+- "Als Administrator ausführen" and Ctrl+Shift launches now go through Explorer, so Windows shows its normal UAC prompt instead of the elevated menu passing on its rights silently.
+- A click at the Start button's position no longer opens the menu while a fullscreen game or video covers the taskbar there.
+- If Windows does not accept the replacement key events for a lone Windows key press, the real key release is now passed on, so the key cannot stay logically pressed.
+- The menu no longer taps Alt to take the foreground, which could leave the previous app in its menu-bar mode.
+- A refresh of the app list no longer rebuilds the groups while a group name is being edited.
+- An unexpected error while locating the Start button no longer ends the whole menu.
+- The menu runs on the newest installed .NET runtime when .NET 11 is gone, and uninstalling removes the scheduled task without starting the app.
 - The test runner prints every test as file::name with its scenario and result.

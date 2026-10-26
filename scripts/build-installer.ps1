@@ -14,7 +14,7 @@ $artifacts = Join-Path $root "artifacts"
 [xml]$props = Get-Content -LiteralPath (Join-Path $root "Directory.Build.props")
 $version = [string]$props.Project.PropertyGroup.Version
 if ([string]::IsNullOrWhiteSpace($version)) { throw "The Version property is missing in Directory.Build.props." }
-if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+\.(\d+))?') { throw "Unsupported version format: $version" }
+if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+\.(\d+))?$') { throw "Unsupported version format: $version" }
 $numericVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$(if ($Matches[4]) { $Matches[4] } else { 0 })"
 
 $publishDir = Join-Path $artifacts "NaxStartMenu-v$version-win-x64"
