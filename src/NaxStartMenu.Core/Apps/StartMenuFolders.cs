@@ -35,10 +35,8 @@ public static class StartMenuFolders
         {
             string root = Environment.GetFolderPath(rootFolder);
             if (root.Length == 0 || !Directory.Exists(root)) continue;
-            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
-            foreach (string file in Directory.EnumerateFiles(root, "*", options))
+            foreach (string file in ShortcutFiles(root))
             {
-                if (!s_extensions.Contains(Path.GetExtension(file))) continue;
                 if (startup.Any(folder => file.StartsWith(folder, StringComparison.OrdinalIgnoreCase))) continue;
                 string relative = Path.GetRelativePath(root, file);
                 int separator = relative.IndexOf(Path.DirectorySeparatorChar);
@@ -53,6 +51,27 @@ public static class StartMenuFolders
         // The target is only needed to tell shortcuts with the same name apart, so only those ask the shell for it.
         var duplicates = found.GroupBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return found.Select(entry => new StartMenuShortcut(entry.Name, duplicates.Contains(entry.Name) ? Target(entry.Path) : null, entry.Key, entry.FolderName)).ToList();
+    }
+
+    // Installers nest shortcuts two or three folders deep at most; the limits only stop a runaway scan.
+    private const int MaxDepth = 4;
+    private const int MaxShortcuts = 5000;
+
+    /// <summary>
+    /// The shortcut files below <paramref name="root"/>. Links and junctions are not followed: one pointing back at
+    /// Programs would make the scan loop, and one pointing at a drive would make the elevated menu walk the whole disk
+    /// on every refresh. The depth and the number of shortcuts are capped as well.
+    /// </summary>
+    internal static IEnumerable<string> ShortcutFiles(string root)
+    {
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            MaxRecursionDepth = MaxDepth,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+        };
+        return Directory.EnumerateFiles(root, "*", options).Where(file => s_extensions.Contains(Path.GetExtension(file))).Take(MaxShortcuts);
     }
 
     /// <summary>

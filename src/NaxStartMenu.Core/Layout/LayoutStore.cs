@@ -129,6 +129,7 @@ public sealed class LayoutStore(string path)
         EnsureNotRedirected(folder);
         string temp = FilePath + ".tmp";
         foreach (string file in new[] { FilePath, temp, BackupPath }) EnsureNotRedirected(file);
+        bool written = false, replacing = false;
         try
         {
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -136,12 +137,37 @@ public sealed class LayoutStore(string path)
                 JsonSerializer.Serialize(stream, layout, s_options);
                 stream.Flush(flushToDisk: true);
             }
-            if (File.Exists(FilePath)) File.Replace(temp, FilePath, BackupPath, ignoreMetadataErrors: true);
-            else File.Move(temp, FilePath);
+            written = true;
+            if (File.Exists(FilePath))
+            {
+                replacing = true;
+                File.Replace(temp, FilePath, BackupPath, ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temp, FilePath);
+            }
         }
         catch
         {
-            TryDelete(temp);
+            // ReplaceFile can fail after it has already renamed layout.json to .bak (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2).
+            // The complete temporary file then holds the newest layout, so it is moved into place instead of being
+            // deleted. In every other case (not completely written, or a first save that failed) it is deleted.
+            if (written && replacing && !File.Exists(FilePath) && File.Exists(temp))
+            {
+                try
+                {
+                    File.Move(temp, FilePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Left as layout.json.tmp; the next save replaces it.
+                }
+            }
+            else
+            {
+                TryDelete(temp);
+            }
             throw;
         }
     }
@@ -211,7 +237,7 @@ public sealed class LayoutStore(string path)
                     foreach (JsonNode? tileNode in tiles)
                     {
                         string? tile = TextOf(tileNode);
-                        if (string.IsNullOrWhiteSpace(tile) || group.Tiles.Contains(tile)) repaired = true;
+                        if (string.IsNullOrWhiteSpace(tile) || StartLayout.IndexOfApp(group.Tiles, tile) >= 0) repaired = true;
                         else group.Tiles.Add(tile);
                     }
                 }

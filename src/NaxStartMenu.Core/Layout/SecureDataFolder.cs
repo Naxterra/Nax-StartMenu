@@ -19,6 +19,8 @@ public static class SecureDataFolder
         FileSystemRights.WriteExtendedAttributes | FileSystemRights.WriteAttributes | FileSystemRights.Delete |
         FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
 
+    private const int GenericWriteBits = 0x40000000 | 0x10000000;
+
     public static string RootPath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NaxStartMenu");
 
@@ -29,6 +31,23 @@ public static class SecureDataFolder
     public static string FallbackRootPath { get; } = Path.Combine(AppContext.BaseDirectory, "UserData");
 
     private static string ProgramFolder => Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+
+    private static readonly List<(string Original, string Aside)> s_movedAside = [];
+
+    /// <summary>
+    /// The places of the user's layout in folders this process moved aside as untrusted: the per-user folder itself, or
+    /// the per-user folder inside a moved root. Their content may have been changed by others, so read it only through
+    /// a verified handle and parse it as a layout.
+    /// </summary>
+    public static IEnumerable<string> MovedAsideLayouts(string userFolder)
+    {
+        string user = Path.GetFileName(userFolder);
+        foreach ((string original, string aside) in s_movedAside)
+        {
+            if (string.Equals(original, userFolder, StringComparison.OrdinalIgnoreCase)) yield return Path.Combine(aside, "layout.json");
+            else if (string.Equals(Path.Combine(original, user), userFolder, StringComparison.OrdinalIgnoreCase)) yield return Path.Combine(aside, user, "layout.json");
+        }
+    }
 
     /// <summary>
     /// Creates or checks the folder for the current user and returns its path. Needs administrator rights. Uses
@@ -93,7 +112,12 @@ public static class SecureDataFolder
                 if (IsDanglingLink(child)) Directory.Delete(child); // removes the link itself, never its target
                 else complete &= RemoveTrustedTree(child, isTrusted);
             }
-            foreach (string file in Directory.EnumerateFiles(path)) File.Delete(file); // removes the name, even of a link
+            foreach (string file in Directory.EnumerateFiles(path))
+            {
+                // A read-only file would make File.Delete fail; in a trusted folder its attributes can be cleared safely.
+                if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, FileAttributes.Normal);
+                File.Delete(file); // removes the name, even of a link
+            }
             if (complete) Directory.Delete(path);
             return complete;
         }
@@ -129,7 +153,9 @@ public static class SecureDataFolder
                 // An inherit-only entry (such as CREATOR OWNER in Program Files) grants nothing on this folder itself.
                 if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
                 if (IsAdministrative(sid)) continue;
-                if ((rule.FileSystemRights & WriteRights) != 0) return false;
+                // Generic rights (GENERIC_WRITE 0x40000000, GENERIC_ALL 0x10000000) grant writing as well, although .NET
+                // shows them as raw bits outside the named rights.
+                if ((rule.FileSystemRights & WriteRights) != 0 || ((int)rule.FileSystemRights & GenericWriteBits) != 0) return false;
             }
             return true;
         }
@@ -146,6 +172,7 @@ public static class SecureDataFolder
             string aside = $"{path}.untrusted-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
             if (Directory.Exists(path) || IsDanglingLink(path)) Directory.Move(path, aside); // moves a link itself, not its target
             else File.Move(path, aside);
+            s_movedAside.Add((path, aside));
         }
         if (!Directory.Exists(path))
         {

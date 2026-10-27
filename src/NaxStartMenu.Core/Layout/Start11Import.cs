@@ -58,7 +58,7 @@ public static class Start11Import
             var group = new TileGroup { Name = fields[1] };
             foreach (var tile in tiles.OrderBy(t => t.Row).ThenBy(t => t.Column))
             {
-                if (!group.Tiles.Contains(tile.AppId)) group.Tiles.Add(tile.AppId);
+                if (StartLayout.IndexOfApp(group.Tiles, tile.AppId) < 0) group.Tiles.Add(tile.AppId);
             }
             layout.Columns[placed % StartLayout.DefaultColumnCount].Groups.Add(group);
             placed++;

@@ -367,6 +367,7 @@ internal static class RegressionTests
             string[] pinned = ["word", "excel", "calc"];
             var present = new HashSet<string> { "word", "excel" };
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(pinned, new HashSet<string> { "word", "excel", "calc" }, NoOtherPins, start.AddMinutes(-1));
             Check(tracker.Update(pinned, present, NoOtherPins, start).Count == 0, "A freshly missing app must be kept.");
             Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(11)).Count == 0, "Two reads must not be enough, however far apart.");
             Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(12)).SequenceEqual(["calc"]), "The third read after ten minutes must report it.");
@@ -453,10 +454,77 @@ internal static class RegressionTests
             Check(UninstalledPins.RemovableNow(["kept", "gone1", "gone2"], new HashSet<string> { "kept" }, NoOtherPins).Count == 2, "Two of three missing apps must be offered.");
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
             DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(["gone"], new HashSet<string> { "gone" }, NoOtherPins, start.AddMinutes(-1));
             tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start);
             tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start.AddMinutes(5));
             Check(tracker.Update(["gone"], new HashSet<string>(), NoOtherPins, start.AddMinutes(10)).SequenceEqual(["gone"]), "The single missing app must be removed automatically.");
         }));
+        tests.Add(("RegressionTests.cs", "app_missing_since_start_is_never_removed_automatically", "An app that was never seen installed while the menu ran (still registering after a Windows update, or an imported pin) is not removed automatically, but the command still offers it.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["word", "excel", "registering"];
+            var present = new HashSet<string> { "word", "excel" };
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            for (int minute = 0; minute <= 60; minute += 10) Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(minute)).Count == 0, "It must never be removed automatically.");
+            Check(UninstalledPins.RemovableNow(pinned, present, NoOtherPins).SequenceEqual(["registering"]), "The command must still offer it.");
+        }));
+        tests.Add(("RegressionTests.cs", "restored_tiles_are_not_removed_again_automatically", "Tiles the user brought back with the undo command stay, although their apps are still missing.", () =>
+        {
+            var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));
+            string[] pinned = ["word", "excel", "gone"];
+            DateTime start = new(2026, 10, 26, 22, 0, 0, DateTimeKind.Utc);
+            tracker.Update(pinned, new HashSet<string> { "word", "excel", "gone" }, NoOtherPins, start);
+            tracker.Keep(["gone"]);
+            var present = new HashSet<string> { "word", "excel" };
+            for (int minute = 1; minute <= 40; minute += 10) Check(tracker.Update(pinned, present, NoOtherPins, start.AddMinutes(minute)).Count == 0, "A restored tile must stay.");
+        }));
+        tests.Add(("RegressionTests.cs", "unpin_ignores_case_of_app_id", "Unpinning removes a tile whose stored id differs only in case, as Windows treats app ids without case.", () =>
+        {
+            StartLayout layout = Layout("Office", "Microsoft.Office.WINWORD.EXE.15", "other");
+            layout.Unpin("microsoft.office.winword.exe.15");
+            Check(!layout.IsPinned("Microsoft.Office.WINWORD.EXE.15"), "The tile must be gone.");
+            Check(layout.IsPinned("OTHER"), "IsPinned must ignore case as well.");
+        }));
+        tests.Add(("RegressionTests.cs", "start_menu_scan_does_not_follow_folder_links", "A junction inside the Start Menu folder that points back at it or at another folder is not followed, so the scan neither loops nor reads other folders.", () => WithLayoutFile(path =>
+        {
+            string folder = Path.GetDirectoryName(path)!;
+            string programs = Path.Combine(folder, "Programs");
+            string outside = Path.Combine(folder, "Outside");
+            Directory.CreateDirectory(Path.Combine(programs, "Git"));
+            Directory.CreateDirectory(outside);
+            File.WriteAllText(Path.Combine(programs, "Git", "Git Bash.lnk"), "");
+            File.WriteAllText(Path.Combine(outside, "secret.lnk"), "");
+            RunCmd($"mklink /J \"{Path.Combine(programs, "Loop")}\" \"{programs}\"");
+            RunCmd($"mklink /J \"{Path.Combine(programs, "Out")}\" \"{outside}\"");
+            Check(Directory.Exists(Path.Combine(programs, "Loop")), "The test needs a junction.");
+            List<string> found = StartMenuFolders.ShortcutFiles(programs).ToList();
+            Directory.Delete(Path.Combine(programs, "Loop"));
+            Directory.Delete(Path.Combine(programs, "Out"));
+            Check(found.Count == 1 && found[0].EndsWith(@"Git\Git Bash.lnk", StringComparison.Ordinal), "Only the real shortcut may be found: " + string.Join(", ", found));
+        })));
+        tests.Add(("RegressionTests.cs", "launcher_removes_runtime_settings_and_user_path", "The launcher's environment drops every .NET runtime, profiler and startup-hook setting and replaces PATH with the Windows folders, and keeps other variables.", () =>
+        {
+            var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["DOTNET_STARTUP_HOOKS"] = @"C:\Users\x\evil.dll", ["DOTNET_ROOT"] = @"C:\Users\x\dotnet", ["CORECLR_ENABLE_PROFILING"] = "1",
+                ["corecLR_profiler_path"] = @"C:\Users\x\p.dll", ["COMPlus_EnableDiagnostics"] = "1", ["COR_PROFILER"] = "{1}",
+                ["COREHOST_TRACE"] = "1", ["__COMPAT_LAYER"] = "RunAsInvoker", ["Path"] = @"C:\Users\x\bin;C:\Windows", ["USERNAME"] = "someone",
+            };
+            NaxStartMenu.Core.Launch.LaunchEnvironment.Clean(environment, @"C:\Windows");
+            Check(environment.Count == 2, "Only USERNAME and the new PATH may remain: " + string.Join(", ", environment.Keys));
+            Check(environment["USERNAME"] == "someone", "Other variables must be kept.");
+            Check(environment["Path"] == @"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0", "PATH must hold only the Windows folders.");
+        }));
+        tests.Add(("RegressionTests.cs", "data_removal_deletes_read_only_files", "A read-only file in a trusted data folder is deleted like any other, so uninstalling does not report it as left behind.", () => WithLayoutFile(path =>
+        {
+            string root = Path.Combine(Path.GetDirectoryName(path)!, "data");
+            Directory.CreateDirectory(root);
+            string file = Path.Combine(root, "layout.json");
+            File.WriteAllText(file, "{}");
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            Check(SecureDataFolder.RemoveTrustedTree(root, _ => true), "The removal must succeed.");
+            Check(!Directory.Exists(root), "The folder must be gone.");
+        })));
         tests.Add(("RegressionTests.cs", "file_and_web_pins_are_never_treated_as_uninstalled", "A pinned file, folder or website never appears in the Applications folder and is never reported for removal.", () =>
         {
             var tracker = new UninstalledPins(TimeSpan.FromMinutes(10));

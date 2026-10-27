@@ -82,6 +82,7 @@ public sealed partial class MenuWindow : Window
         RenderGroups();
 
         RefreshCatalog();
+        RefreshAutostart();
         Prewarm();
     }
 
@@ -164,6 +165,7 @@ public sealed partial class MenuWindow : Window
 
     private void ShowMenu(TriggerEvent trigger)
     {
+        ReloadAfterError();
         RetryUnavailableLayout();
         UpdateStorageNotice();
         UpdateGlow();
@@ -351,13 +353,47 @@ public sealed partial class MenuWindow : Window
             LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice + (DataFolderSetup.Problem is { } problem ? $" ({problem})" : "")
             : _layoutUnavailable ? Loc.LayoutLockedNotice
             : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
-            : null;
+            : DataFolderSetup.Notice;
         StorageNotice.Text = notice ?? "";
         StorageNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    /// <summary>
+    /// Called after an error that the app caught and went on from. A layout change may have stopped halfway, so nothing
+    /// is saved from now on, any drag is cancelled, and the saved layout is loaded again the next time the menu opens.
+    /// </summary>
+    internal void RecoverFromError()
+    {
+        _recoveringFromError = true;
+        try
+        {
+            CancelDrag();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Cancelling the drag after an error failed: " + ex.Message);
+        }
+    }
+
+    private bool _recoveringFromError;
+
+    private void ReloadAfterError()
+    {
+        if (!_recoveringFromError) return;
+        _recoveringFromError = false;
+        _renaming = null;
+        _layout = LoadLayout(quick: true);
+        Log.Write("Reloaded the saved layout after an error.");
+        RenderGroups();
+    }
+
     private void SaveLayout()
     {
+        if (_recoveringFromError)
+        {
+            Log.Write("A layout change after an error was not saved; the saved layout is loaded again at the next open.");
+            return;
+        }
         if (_layoutUnavailable)
         {
             _unsavedTemporaryChanges = true; // never overwrite a layout that could not be read
@@ -400,6 +436,18 @@ public sealed partial class MenuWindow : Window
             Log.Write($"Backing up the layout before {reason} failed: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Keeps a dated copy before a change that replaces or removes a lot, and returns false when the change must not go
+    /// ahead because the saved layout exists but could not be copied. While nothing is saved at all (the layout could not
+    /// be read, or there is no protected folder), the change only affects the temporary layout and may go ahead.
+    /// </summary>
+    private bool BackUpBeforeBigChange(string reason)
+    {
+        if (_layoutUnavailable || LayoutStore.StorageDisabled || BackUpLayout(reason)) return true;
+        Log.Write($"The {reason} was cancelled, because no backup of the layout could be made.");
+        return false;
     }
 
     /// <summary>"Office(3), Medien(6) | Internet(5)": enough to trace lost or moved groups in the log.</summary>
@@ -522,8 +570,25 @@ public sealed partial class MenuWindow : Window
             Log.Write($"{logText} was skipped, because no backup of the layout could be made: {string.Join(", ", ids)}");
             return;
         }
+        _beforeCleanup = (System.Text.Json.JsonSerializer.Serialize(_layout), ids);
         foreach (string id in ids) _layout.Unpin(id);
         Log.Write($"{logText}: {string.Join(", ", ids)}");
+        SaveLayout();
+        RenderGroups();
+    }
+
+    /// <summary>The layout before the last removal of uninstalled tiles in this session, for the undo command.</summary>
+    private (string Layout, List<string> Removed)? _beforeCleanup;
+
+    /// <summary>Brings the tiles of the last cleanup back; they are not removed automatically again in this session.</summary>
+    private void UndoCleanup()
+    {
+        if (_beforeCleanup is not { } before || _layoutUnavailable || _drag is not null || _renaming is not null) return;
+        if (LayoutStore.Parse(before.Layout, out _) is not { } layout) return;
+        _uninstalledPins.Keep(before.Removed);
+        _beforeCleanup = null;
+        _layout = layout;
+        Log.Write("Restored the tiles removed by the last cleanup: " + string.Join(", ", before.Removed));
         SaveLayout();
         RenderGroups();
     }
@@ -905,12 +970,16 @@ public sealed partial class MenuWindow : Window
         {
             flyout.Items.Add(MenuItem($"{Loc.RemoveUninstalledTiles} ({missing.Count})", "", () => RemovePins(missing, "Removed the tiles of uninstalled apps on request")));
         }
+        if (_beforeCleanup is { } before)
+        {
+            flyout.Items.Add(MenuItem($"{Loc.UndoCleanup} ({before.Removed.Count})", "", UndoCleanup));
+        }
         if (Start11Import.IsAvailable())
         {
             flyout.Items.Add(MenuItem(Loc.ImportStart11, "", () =>
             {
                 if (Start11Import.FromRegistry() is not { } imported) return;
-                BackUpLayout("import");
+                if (!BackUpBeforeBigChange("import")) return;
                 _layout = imported;
                 SaveLayout();
                 RenderGroups();
@@ -921,16 +990,36 @@ public sealed partial class MenuWindow : Window
         // The sign-in task can only be changed with administrator rights, i.e. from the elevated (installed) menu.
         if (AppLauncher.IsElevated)
         {
-            var autostart = new ToggleMenuFlyoutItem { Text = Loc.StartWithWindows, IsChecked = StartupTask.IsAutostartEnabled() };
+            // The Task Scheduler is another process, so it is only asked on a background thread (see RefreshAutostart).
+            var autostart = new ToggleMenuFlyoutItem { Text = Loc.StartWithWindows, IsChecked = _autostart == true, IsEnabled = _autostart is not null };
             autostart.Click += (_, _) =>
             {
-                if (!StartupTask.SetAutostart(autostart.IsChecked)) autostart.IsChecked = !autostart.IsChecked;
+                bool wanted = autostart.IsChecked;
+                _autostart = null;
+                Task.Run(() =>
+                {
+                    bool changed = StartupTask.SetAutostart(wanted);
+                    DispatcherQueue.TryEnqueue(() => _autostart = changed ? wanted : !wanted);
+                });
             };
             flyout.Items.Add(autostart);
         }
         flyout.Items.Add(MenuItem(Loc.Exit, "", () => ExitRequested?.Invoke()));
         flyout.ShowAt(GroupScroll, new FlyoutShowOptions { Position = e.GetPosition(GroupScroll) });
         e.Handled = true;
+    }
+
+    /// <summary>The "start with Windows" setting, read from the Task Scheduler in the background; null while unknown.</summary>
+    private bool? _autostart;
+
+    private void RefreshAutostart()
+    {
+        if (!AppLauncher.IsElevated) return;
+        Task.Run(() =>
+        {
+            bool enabled = StartupTask.IsAutostartEnabled();
+            DispatcherQueue.TryEnqueue(() => _autostart = enabled);
+        });
     }
 
     private int ShortestColumn()

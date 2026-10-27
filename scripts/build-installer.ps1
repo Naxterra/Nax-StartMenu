@@ -26,6 +26,11 @@ if (Test-Path -LiteralPath $publishDir) {
 }
 & dotnet publish $project -c Release -r win-x64 -p:Platform=x64 --self-contained false -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+# The native launcher (NativeAOT, needs the C++ build tools) starts the elevated menu with a clean environment.
+$launcherProject = Join-Path $root "src\NaxStartMenu.Launcher\NaxStartMenu.Launcher.csproj"
+& dotnet publish $launcherProject -c Release -r win-x64 -o $publishDir
+if ($LASTEXITCODE -ne 0) { throw "Publishing the launcher failed with exit code $LASTEXITCODE. NativeAOT needs the C++ build tools: winget install Microsoft.VisualStudio.BuildTools" }
+if (-not (Test-Path -LiteralPath (Join-Path $publishDir "Nax-StartMenu-Launcher.exe"))) { throw "The launcher is missing from $publishDir." }
 
 # The machine-wide Inno Setup 7 (winget per-user install) is the only one used, unless -IsccPath names another.
 if ([string]::IsNullOrWhiteSpace($IsccPath)) { $IsccPath = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe" }

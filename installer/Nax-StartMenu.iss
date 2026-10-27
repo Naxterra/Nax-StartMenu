@@ -20,6 +20,8 @@
 #define AppName "Nax-StartMenu"
 #define AppPublisher "Naxterra"
 #define AppExeName "Nax-StartMenu.exe"
+; The native start program: the task and Setup's helper steps run the menu through it with a clean environment.
+#define LauncherExeName "Nax-StartMenu-Launcher.exe"
 #define TaskName "Nax-StartMenu"
 #define AppUrl "https://github.com/Naxterra/Nax-StartMenu"
 
@@ -37,6 +39,10 @@ VersionInfoDescription={#AppName} Setup
 ; Program Files on purpose: the sign-in task runs this exe with administrator rights, so normal processes must not be
 ; able to replace it.
 DefaultDirName={autopf}\{#AppName}
+; No folder choice: anywhere else, normal users could replace the exe that the task runs as administrator. PrepareToInstall
+; also refuses a folder given with /DIR.
+DisableDirPage=yes
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -64,6 +70,10 @@ english.TaskSetupFailed=The elevated startup task could not be configured. Setup
 german.TaskSetupFailed=Die Aufgabe für den Start mit Administratorrechten konnte nicht eingerichtet werden. Setup hat den Fehlercode %1 zurückgegeben. Führen Sie Setup erneut aus, um die Installation zu reparieren.
 english.DeleteUserData=Also delete the saved Start menu layouts and logs of all users on this PC?%n%nChoose No to keep them for a later installation.
 german.DeleteUserData=Auch die gespeicherten Startmenü-Anordnungen und Protokolle aller Benutzer dieses PCs löschen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten.
+english.NotProgramFiles=Nax-StartMenu can only be installed in the Program Files folder (%1), because the sign-in task starts it with administrator rights.
+german.NotProgramFiles=Nax-StartMenu kann nur im Ordner "Programme" (%1) installiert werden, weil die Aufgabe bei der Anmeldung es mit Administratorrechten startet.
+english.WrongAccount=Setup runs under a different account than the one signed in at this PC. Sign in with the account that will use the Start menu and run Setup there.
+german.WrongAccount=Setup läuft unter einem anderen Konto als dem an diesem PC angemeldeten. Melden Sie sich mit dem Konto an, das das Startmenü verwenden soll, und führen Sie Setup dort aus.
 english.DataKept=Not all saved Start menu data could be removed safely. Folders that another user can change, or all folders if the app could not start, were left in place. Check these folders and delete what is left yourself:%n%n%1%n%2
 german.DataKept=Nicht alle gespeicherten Startmenü-Daten konnten sicher entfernt werden. Ordner, die ein anderer Benutzer ändern kann, oder alle Ordner, falls die App nicht starten konnte, wurden belassen. Prüfen Sie diese Ordner und löschen Sie die Reste selbst:%n%n%1%n%2
 
@@ -74,7 +84,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "--show"; WorkingDir: "{app}"
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExeName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopMenu"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#LauncherExeName} /IM {#AppExeName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopMenu"
 ; Removed with schtasks directly, so uninstalling works even when the app itself can no longer start (for example
 ; without a .NET runtime).
 Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""{#TaskName}"" /f"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
@@ -82,13 +92,39 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""{#TaskName}"" /f"; Fl
 [Code]
 var
   TaskSetupFailed: Boolean;
+  InstallCompleted: Boolean;
+  AppCouldNotRun: Boolean;
 
-// A failure after the files are copied only shows a message; in a silent install nobody sees it, so the exit code says
-// it as well (the code 1 Inno Setup uses for "setup failed to initialize" is avoided).
+function IsInsideProgramFiles(Path: String): Boolean;
+var
+  Root: String;
+begin
+  Root := AddBackslash(ExpandConstant('{commonpf}'));
+  Result := CompareText(Copy(AddBackslash(Path), 1, Length(Root)), Root) = 0;
+end;
+
+procedure StopMenu;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#LauncherExeName} /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+// A failure after the files are copied is logged and, unless Setup runs silently, shown in a message box. The exit code
+// says it as well (9; the code 1 means "setup failed to initialize" in Inno Setup). An exception would show a dialog
+// even in a silent run without /SUPPRESSMSGBOXES and block an unattended installation.
 procedure FailTaskSetup(Code: Integer);
+var
+  Text: String;
 begin
   TaskSetupFailed := True;
-  RaiseException(FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(Code)]));
+  if Code = 7 then
+    Text := CustomMessage('WrongAccount')
+  else
+    Text := FmtMessage(CustomMessage('TaskSetupFailed'), [IntToStr(Code)]);
+  Log(Text);
+  if not WizardSilent then
+    MsgBox(Text, mbError, MB_OK);
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -100,16 +136,33 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
-  if CurStep = ssPostInstall then begin
-    if not Exec(ExpandConstant('{app}\{#AppExeName}'), '--register-task', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      FailTaskSetup(ResultCode);
+  if CurStep = ssPostInstall then
+  begin
+    // Through the launcher, so the elevated helper step also starts without the user's runtime settings.
+    if not Exec(ExpandConstant('{app}\{#LauncherExeName}'), '--register-task', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      ResultCode := -1;
     if ResultCode <> 0 then
+    begin
       FailTaskSetup(ResultCode);
+      Exit;
+    end;
     if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/run /tn "{#TaskName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      FailTaskSetup(ResultCode);
+      ResultCode := -1;
     if ResultCode <> 0 then
       FailTaskSetup(ResultCode);
   end;
+  if CurStep = ssDone then
+    InstallCompleted := True;
+end;
+
+// An update that fails or is cancelled after PrepareToInstall stopped the menu would leave the user without one, so the
+// existing task is started again.
+procedure DeinitializeSetup;
+var
+  ResultCode: Integer;
+begin
+  if not InstallCompleted then
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/run /tn "{#TaskName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 // The elevated menu keeps layouts and logs in an Administrators-only folder that users cannot remove themselves, so
@@ -120,17 +173,6 @@ end;
 // fallback folder is still removed after the files, so the program folder does not stay behind; that is safe only inside
 // Program Files, where nobody but administrators can create or change anything. When folders remain, the user is told
 // which (a silent uninstall cannot ask, so it only keeps them). The user's own %LOCALAPPDATA% copy is not touched.
-var
-  AppCouldNotRun: Boolean;
-
-function IsInsideProgramFiles(Path: String): Boolean;
-var
-  Root: String;
-begin
-  Root := AddBackslash(ExpandConstant('{commonpf}'));
-  Result := CompareText(Copy(AddBackslash(Path), 1, Length(Root)), Root) = 0;
-end;
-
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Parameters: String;
@@ -149,22 +191,28 @@ begin
       if MsgBox(CustomMessage('DeleteUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         Parameters := '--remove-data';
     // Stop the running menu first, so it cannot write into a folder while that is removed.
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    if not Exec(ExpandConstant('{app}\{#AppExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    StopMenu;
+    if not Exec(ExpandConstant('{app}\{#LauncherExeName}'), Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       ResultCode := -1;
     Removed := ResultCode = 0;
     AppCouldNotRun := (ResultCode <> 0) and (ResultCode <> 1);
     if not Removed and not UninstallSilent then
       MsgBox(FmtMessage(CustomMessage('DataKept'), [ExpandConstant('{app}\UserData'), ExpandConstant('{commonappdata}\NaxStartMenu')]), mbInformation, MB_OK);
+    // An old build started the menu through the Run key. The app removes that value, but only for an account where it
+    // ran, so the uninstaller removes it for the uninstalling account as well.
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
   end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ResultCode: Integer;
 begin
-  // Stop a running copy (installed or a development build) so its files can be replaced.
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
   Result := '';
+  if not IsInsideProgramFiles(ExpandConstant('{app}')) then
+  begin
+    Result := FmtMessage(CustomMessage('NotProgramFiles'), [ExpandConstant('{commonpf}')]);
+    Exit;
+  end;
+  // Stop a running copy (installed or a development build) so its files can be replaced.
+  StopMenu;
+  Sleep(500);
 end;

@@ -46,7 +46,7 @@ public static class Program
         if (args.Contains(StartupTask.RegisterArgument))
         {
             if (!AppLauncher.IsElevated) return 5;
-            return StartupTask.Register(Environment.ProcessPath!);
+            return StartupTask.Register();
         }
         if (args.Contains(StartupTask.UnregisterArgument))
         {

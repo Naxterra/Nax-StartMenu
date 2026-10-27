@@ -609,7 +609,7 @@ public sealed partial class MenuWindow
         }));
         flyout.Items.Add(MenuItem(Loc.RemoveGroup, "", () =>
         {
-            BackUpLayout("remove");
+            if (!BackUpBeforeBigChange("remove")) return;
             _layout.RemoveGroup(group.Id);
             SaveLayout();
             RenderGroups();

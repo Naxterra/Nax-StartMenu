@@ -32,13 +32,18 @@ public sealed class StartLayout
 
     public TileGroup? FindGroup(string groupId) => AllGroups.FirstOrDefault(group => group.Id == groupId);
 
-    public bool IsPinned(string appId) => AllGroups.Any(group => group.Tiles.Contains(appId));
+    public bool IsPinned(string appId) => AllGroups.Any(group => IndexOfApp(group.Tiles, appId) >= 0);
+
+    /// <summary>App ids are compared without case, as Windows compares them, everywhere in the layout.</summary>
+    public static bool SameApp(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public static int IndexOfApp(List<string> tiles, string appId) => tiles.FindIndex(tile => SameApp(tile, appId));
 
     /// <summary>Returns the tile replaced by a drag preview, including an app dragged from the list again.</summary>
     public static int PreviewSourceIndex(TileGroup group, string appId, TileSource? source)
     {
         if (source is { } from) return from.GroupId == group.Id ? from.Index : -1;
-        return group.Tiles.IndexOf(appId);
+        return IndexOfApp(group.Tiles, appId);
     }
 
     /// <summary>Places a tile in the displayed cell after removing the tile that its placeholder replaces.</summary>
@@ -64,14 +69,14 @@ public sealed class StartLayout
         if (source is { } from)
         {
             TileGroup origin = FindGroup(from.GroupId) ?? throw new ArgumentException("Unknown source group.", nameof(source));
-            if (from.Index < 0 || from.Index >= origin.Tiles.Count || origin.Tiles[from.Index] != appId)
+            if (from.Index < 0 || from.Index >= origin.Tiles.Count || !SameApp(origin.Tiles[from.Index], appId))
                 throw new ArgumentException("The source does not hold this tile.", nameof(source));
             origin.Tiles.RemoveAt(from.Index);
             if (ReferenceEquals(origin, target) && from.Index < targetIndex) targetIndex--;
         }
         else
         {
-            int existing = target.Tiles.IndexOf(appId);
+            int existing = IndexOfApp(target.Tiles, appId);
             if (existing >= 0)
             {
                 target.Tiles.RemoveAt(existing);
@@ -91,7 +96,7 @@ public sealed class StartLayout
     /// <summary>Removes every tile of the app, from all groups.</summary>
     public void Unpin(string appId)
     {
-        foreach (TileGroup group in AllGroups) group.Tiles.RemoveAll(tile => tile == appId);
+        foreach (TileGroup group in AllGroups) group.Tiles.RemoveAll(tile => SameApp(tile, appId));
     }
 
     public TileGroup AddGroup(int columnIndex, int groupIndex, string name)

@@ -24,6 +24,8 @@ public partial class App : Application
         {
             Log.Write("Unhandled: " + e.Exception);
             e.Handled = true;
+            // The error may have stopped a change halfway; the menu reloads the saved layout instead of saving that.
+            _window?.RecoverFromError();
         };
     }
 

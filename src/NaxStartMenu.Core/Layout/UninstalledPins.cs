@@ -16,6 +16,17 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
 
     private readonly Dictionary<string, (DateTime First, int Reads)> _missing = new(StringComparer.OrdinalIgnoreCase);
 
+    // Only an app that was seen installed and then disappeared while the menu ran is removed automatically. An app that
+    // was missing from the start (still registering after a Windows update, or an imported pin that never matched) is
+    // left to the explicit command, where the user sees the count before removing anything.
+    private readonly HashSet<string> _seenPresent = new(StringComparer.OrdinalIgnoreCase);
+
+    // Tiles the user brought back with the undo command are never removed automatically again in this session.
+    private readonly HashSet<string> _kept = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Keeps these pins from automatic removal for as long as this tracker lives.</summary>
+    public void Keep(IEnumerable<string> ids) => _kept.UnionWith(ids);
+
     /// <summary>Records one complete catalog read and returns the pinned apps whose tiles should be removed now.</summary>
     /// <param name="pinned">The app ids of all pinned tiles.</param>
     /// <param name="present">The ids of every entry in the Applications folder, including those the list hides.</param>
@@ -29,6 +40,8 @@ public sealed class UninstalledPins(TimeSpan gracePeriod)
             _missing.Clear();
             return [];
         }
+        _seenPresent.UnionWith(pins.Where(present.Contains));
+        missing = missing.Where(id => _seenPresent.Contains(id) && !_kept.Contains(id)).ToList();
         foreach (string id in _missing.Keys.Except(missing, StringComparer.OrdinalIgnoreCase).ToList()) _missing.Remove(id);
         var gone = new List<string>();
         foreach (string id in missing)

@@ -32,6 +32,16 @@ internal static class DataFolderSetup
             return;
         }
         LayoutStore.UseDataDirectory(folder, secured: true);
+        // A data folder that others could change was moved aside just now. The user's layout in it is taken over first,
+        // so it does not look lost, and the menu says what happened.
+        foreach (string aside in SecureDataFolder.MovedAsideLayouts(folder))
+        {
+            if (MigrateLayout(folder, aside, replaceOlder: false))
+            {
+                Notice = Loc.FolderMovedAsideNotice;
+                break;
+            }
+        }
         // Between the %ProgramData% folder and the fallback folder, the newer layout wins, so changes made in either are
         // never dropped or rolled back. A layout taken from the fallback is removed there, so an old copy cannot come
         // back the next time the fallback is used. The save keeps the replaced layout as layout.json.bak.
@@ -41,8 +51,23 @@ internal static class DataFolderSetup
             bool fromFallback = earlierFolder.StartsWith(SecureDataFolder.FallbackRootPath, StringComparison.OrdinalIgnoreCase);
             if (MigrateLayout(folder, earlier, replaceOlder: true) && fromFallback) RemoveTakenOverLayout(earlier);
         }
-        MigrateLayout(folder, Path.Combine(LayoutStore.LocalDataDirectory, "layout.json"), replaceOlder: false);
+        // The layout of builds before 0.1.1 is taken over once. The marker keeps a later start from copying that old
+        // layout in again when layout.json is missing (then layout.json.bak, if any, is the newer copy to restore).
+        string marker = Path.Combine(folder, "layout.local-taken-over");
+        if (!File.Exists(marker) && !File.Exists(Path.Combine(folder, "layout.json.bak")))
+            MigrateLayout(folder, Path.Combine(LayoutStore.LocalDataDirectory, "layout.json"), replaceOlder: false);
+        try
+        {
+            if (!File.Exists(marker)) File.WriteAllText(marker, "");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("The take-over marker could not be written: " + ex.Message);
+        }
     }
+
+    /// <summary>Something the user should know about the data folder, for the menu's notice; null when nothing happened.</summary>
+    public static string? Notice { get; private set; }
 
     private static void RemoveTakenOverLayout(string path)
     {

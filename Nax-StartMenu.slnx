@@ -6,6 +6,7 @@
   <Folder Name="/src/">
     <Project Path="src/NaxStartMenu.Core/NaxStartMenu.Core.csproj" />
     <Project Path="src/NaxStartMenu/NaxStartMenu.csproj" />
+    <Project Path="src/NaxStartMenu.Launcher/NaxStartMenu.Launcher.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/NaxStartMenu.Core.Tests/NaxStartMenu.Core.Tests.csproj" />

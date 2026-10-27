@@ -19,6 +19,7 @@ internal static class Loc
     public static string SortGroup => IsGerman ? "Kacheln von A bis Z sortieren" : "Sort tiles A to Z";
     public static string RemoveGroup => IsGerman ? "Gruppe entfernen" : "Remove group";
     public static string ImportStart11 => IsGerman ? "Layout aus Start11 übernehmen (ersetzt das aktuelle)" : "Import layout from Start11 (replaces the current one)";
+    public static string UndoCleanup => IsGerman ? "Entfernte Kacheln wiederherstellen" : "Restore removed tiles";
     public static string RemoveUninstalledTiles => IsGerman ? "Kacheln deinstallierter Apps entfernen" : "Remove tiles of uninstalled apps";
     public static string StartWithWindows => IsGerman ? "Mit Windows starten" : "Start with Windows";
     public static string Exit => IsGerman ? "Nax-StartMenu beenden" : "Exit Nax-StartMenu";
@@ -28,6 +29,9 @@ internal static class Loc
     public static string StorageDisabledNotice => IsGerman
         ? "Änderungen werden nicht gespeichert, weil kein geschützter Datenordner angelegt werden konnte. Nach einem Neustart des Menüs wird es erneut versucht."
         : "Changes are not saved because no protected data folder could be created. The menu tries again after it restarts.";
+    public static string FolderMovedAsideNotice => IsGerman
+        ? "Der Datenordner des Menüs war für andere Benutzer änderbar und wurde beiseitegelegt. Die Anordnung wurde von dort übernommen, prüfen Sie bitte, ob sie stimmt."
+        : "The menu's data folder could be changed by other users and was moved aside. The layout was taken over from there, so please check that it is right.";
     public static string SaveFailedNotice => IsGerman
         ? "Die letzte Änderung konnte nicht gespeichert werden. Sie geht verloren, wenn das Menü neu startet."
         : "The last change could not be saved. It will be lost when the menu restarts.";

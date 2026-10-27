@@ -165,6 +165,53 @@ internal sealed class StartTrigger : IDisposable
             Interlocked.Exchange(ref _renewalPending, 0);
     }
 
+    // Remote Desktop and virtual machine windows send the Windows key to the other computer; while one is in front, the
+    // key is left alone. The process name is looked up once per process id; this asks only the kernel and never waits
+    // for disk or another process.
+    private static readonly HashSet<string> s_remoteClients = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mstsc.exe", "msrdc.exe", "msrdcw.exe", "vmconnect.exe", "vmware.exe", "vmware-vmx.exe", "VirtualBoxVM.exe", "Windows365.exe",
+    };
+
+    private uint _lastForegroundProcess;
+    private bool _lastForegroundIsRemote;
+
+    private bool RemoteClientInFront()
+    {
+        IntPtr window = GetForegroundWindow();
+        if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out uint processId) == 0) return false;
+        if (processId == _lastForegroundProcess) return _lastForegroundIsRemote;
+        bool remote = false;
+        IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (process != IntPtr.Zero)
+        {
+            try
+            {
+                var path = new char[1024];
+                int length = path.Length;
+                if (QueryFullProcessImageNameW(process, 0, path, ref length)) remote = s_remoteClients.Contains(Path.GetFileName(new string(path, 0, length)));
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+        _lastForegroundProcess = processId;
+        _lastForegroundIsRemote = remote;
+        return remote;
+    }
+
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, [Out] char[] path, ref int length);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
     private unsafe IntPtr KeyboardProc(int code, IntPtr wParam, IntPtr lParam)
     {
         if (code < 0) return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
@@ -187,7 +234,7 @@ internal sealed class StartTrigger : IDisposable
                 bool alone = _win.OnWinUp();
                 // If Windows did not take the replacement events (desktop switch, UAC prompt), the real release must pass
                 // on, or the Windows key would stay logically pressed and turn the next keys into shortcuts.
-                if (alone && Enabled && SendMaskedWinUp((ushort)vk))
+                if (alone && Enabled && !RemoteClientInFront() && SendMaskedWinUp((ushort)vk))
                 {
                     Raise(TriggerSource.WinKey, null);
                     return 1;
@@ -200,8 +247,10 @@ internal sealed class StartTrigger : IDisposable
 
         if (vk == VkEscape)
         {
+            // Holding Ctrl+Esc repeats the key-down; those repeats are swallowed without toggling the menu again.
+            if (down && _swallowEscapeUp && IsPressed(VkControl)) return 1;
             if (down) _swallowEscapeUp = false; // a new press: an older swallowed release can no longer come
-            if (down && Enabled && IsPressed(VkControl) && !IsPressed(VkMenu) && !IsPressed(VkShift) && !winHeld)
+            if (down && Enabled && IsPressed(VkControl) && !IsPressed(VkMenu) && !IsPressed(VkShift) && !winHeld && !RemoteClientInFront())
             {
                 _swallowEscapeUp = true;
                 Raise(TriggerSource.CtrlEscape, null);
@@ -302,7 +351,38 @@ internal sealed class StartTrigger : IDisposable
     private bool IsOnStartButton(Point point)
     {
         if (_menuOpen && _menuRect.Contains(point)) return false;
-        return _startButtons.Contains(point);
+        return _startButtons.Contains(point) && IsOnVisibleTaskbar(point);
+    }
+
+    /// <summary>
+    /// The Start button rectangle comes from a lookup up to half a second old. In that time an auto-hide taskbar can slide
+    /// away or a full-screen window can cover it, so the click must also land on a visible taskbar that no full-screen
+    /// window covers. Only window-manager reads are used here (no messages are sent), so the hook never waits.
+    /// </summary>
+    private static bool IsOnVisibleTaskbar(Point point)
+    {
+        IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
+        while (taskbar != IntPtr.Zero)
+        {
+            if (IsWindowVisible(taskbar) && GetWindowRect(taskbar, out Rect rect) && rect.Contains(point)) return !IsFullScreenWindowOver(taskbar);
+            taskbar = FindWindowEx(IntPtr.Zero, taskbar, "Shell_SecondaryTrayWnd", null);
+        }
+        return false;
+    }
+
+    private static bool IsFullScreenWindowOver(IntPtr taskbar)
+    {
+        IntPtr foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero || foreground == taskbar || !GetWindowRect(foreground, out Rect window)) return false;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(MonitorFromWindow(taskbar, MonitorDefaultToNearest), ref info)) return false;
+        if (MonitorFromWindow(foreground, MonitorDefaultToNearest) != MonitorFromWindow(taskbar, MonitorDefaultToNearest)) return false;
+        Rect monitor = info.Monitor;
+        var className = new System.Text.StringBuilder(64);
+        GetClassName(foreground, className, className.Capacity);
+        // The desktop window covers the monitor as well, but is not over the taskbar.
+        if (className.ToString() is "Progman" or "WorkerW") return false;
+        return window.Left <= monitor.Left && window.Top <= monitor.Top && window.Right >= monitor.Right && window.Bottom >= monitor.Bottom;
     }
 
     public void Dispose()

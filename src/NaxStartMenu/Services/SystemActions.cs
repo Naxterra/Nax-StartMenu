@@ -25,6 +25,7 @@ internal static class SystemActions
 
     private static void RunShutdown(string arguments)
     {
-        Process.Start(new ProcessStartInfo("shutdown.exe", arguments) { CreateNoWindow = true, UseShellExecute = false });
+        // A full path: the elevated menu must never pick up a shutdown.exe from its own or the current folder.
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), arguments) { CreateNoWindow = true, UseShellExecute = false });
     }
 }
