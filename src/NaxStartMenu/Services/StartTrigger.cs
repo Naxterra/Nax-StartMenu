@@ -67,7 +67,9 @@ internal sealed class StartTrigger : IDisposable
         _mouseProc = MouseProc;
         _thread = new Thread(Run) { IsBackground = true, Name = "Nax-StartMenu hooks", Priority = ThreadPriority.Highest };
         _thread.Start();
-        _started.Wait();
+        // A hook thread that dies before it reports must not hang the start forever while it holds the single-instance
+        // mutex; the error ends the start cleanly (App.OnLaunched shuts down and releases the mutex).
+        if (!_started.Wait(TimeSpan.FromSeconds(15))) throw new InvalidOperationException("The keyboard and mouse hook thread did not start.");
         _watchdog = new Timer(_ => RequestHookRenewal(), null, 5000, 5000);
 #if DEBUG
         // The test can remove either hook independently without affecting the other.
@@ -123,7 +125,7 @@ internal sealed class StartTrigger : IDisposable
                     UnhookWindowsHookEx(_keyboardHook);
                 if (((int)message.WParam & 2) != 0 && _mouseHook != IntPtr.Zero)
                     UnhookWindowsHookEx(_mouseHook);
-                Log.Write($"Test: hooks dropped with mask {message.WParam}.");
+                LogLater($"Test: hooks dropped with mask {message.WParam}.");
             }
 #endif
         }
@@ -139,15 +141,19 @@ internal sealed class StartTrigger : IDisposable
             if (_keyboardHook != IntPtr.Zero) UnhookWindowsHookEx(_keyboardHook);
             _keyboardHook = keyboard;
         }
-        else Log.Write($"Installing the keyboard hook failed with error {Marshal.GetLastWin32Error()}.");
+        else LogLater($"Installing the keyboard hook failed with error {Marshal.GetLastWin32Error()}.");
         IntPtr mouse = SetWindowsHookEx(WhMouseLl, _mouseProc, module, 0);
         if (mouse != IntPtr.Zero)
         {
             if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
             _mouseHook = mouse;
         }
-        else Log.Write($"Installing the mouse hook failed with error {Marshal.GetLastWin32Error()}.");
+        else LogLater($"Installing the mouse hook failed with error {Marshal.GetLastWin32Error()}.");
     }
+
+    // The hook thread also runs the hook callbacks, so it never waits for the log file (another thread may hold its lock
+    // or a scanner the file); the line is written by the thread pool.
+    private static void LogLater(string text) => ThreadPool.QueueUserWorkItem(_ => Log.Write(text));
 
     private void RemoveHooks()
     {
@@ -344,6 +350,8 @@ internal sealed class StartTrigger : IDisposable
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
         if (sent == inputs.Length) return true;
         int error = Marshal.GetLastWin32Error();
+        // Only the mask key-down went in: its release is sent on its own, so the mask key never stays logically pressed.
+        if (sent == 1) SendInput(1, [inputs[1]], Marshal.SizeOf<Input>());
         // Logging writes a file, which a hook callback must never wait for.
         ThreadPool.QueueUserWorkItem(_ => Log.Write($"SendInput for the Win mask inserted {sent} of {inputs.Length} events (error {error}); the real release was passed on."));
         return false;

@@ -39,10 +39,13 @@ public sealed class StartLayout
 
     public static int IndexOfApp(List<string> tiles, string appId) => tiles.FindIndex(tile => SameApp(tile, appId));
 
-    /// <summary>Returns the tile replaced by a drag preview, including an app dragged from the list again.</summary>
+    /// <summary>
+    /// Returns the tile replaced by a drag preview: the dragged tile itself in its own group, or the app's existing tile
+    /// in a group it is dragged into (from the list or from another group), which the drop replaces.
+    /// </summary>
     public static int PreviewSourceIndex(TileGroup group, string appId, TileSource? source)
     {
-        if (source is { } from) return from.GroupId == group.Id ? from.Index : -1;
+        if (source is { } from && from.GroupId == group.Id) return from.Index;
         return IndexOfApp(group.Tiles, appId);
     }
 
@@ -74,7 +77,8 @@ public sealed class StartLayout
             origin.Tiles.RemoveAt(from.Index);
             if (ReferenceEquals(origin, target) && from.Index < targetIndex) targetIndex--;
         }
-        else
+        // A group holds each app once: a tile dropped into a group that already shows the app replaces that tile.
+        if (source is not { } moved || moved.GroupId != target.Id)
         {
             int existing = IndexOfApp(target.Tiles, appId);
             if (existing >= 0)

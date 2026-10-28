@@ -13,5 +13,5 @@ This list names what Nax-StartMenu must never do. Every release report marks eac
 9. The menu never leaves the Windows key or any other key or mouse button logically pressed, also not after a release it did not see or a failed SendInput.
 10. A hook callback never waits for disk, network or another thread, and the user interface thread never waits for another process, so the menu can never slow down or freeze the system's keyboard and mouse input.
 11. The menu never keeps running with hooks that Windows removed for longer than the renewal interval.
-12. The menu never injects input into other programs, except the documented unassigned mask key and the empty input that lets it take the foreground.
+12. The menu never injects input into other programs, except the documented unassigned mask key with the replacement Windows key release that follows it, and the empty input that lets it take the foreground.
 13. The menu never sends data about the user's apps or layout off the PC.

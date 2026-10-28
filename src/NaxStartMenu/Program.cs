@@ -23,9 +23,16 @@ public static class Program
     /// <summary>With <see cref="RemoveDataArgument"/>: keeps the layouts in %ProgramData% for a later installation.</summary>
     private const string KeepLayoutsArgument = "--keep-layouts";
 
-    // Authenticated users may signal, and the medium integrity label lets a normal (unelevated) process signal the
-    // events of the elevated instance, e.g. "Nax-StartMenu.exe --exit" from the installer or a shortcut.
-    private const string EventSecurity = "D:(A;;0x1F0003;;;AU)(A;;0x1F0003;;;SY)(A;;0x1F0003;;;BA)S:(ML;;NW;;;ME)";
+    // Only the signed-in user may wait for and signal the events (SYNCHRONIZE | EVENT_MODIFY_STATE), and the medium
+    // integrity label lets the user's normal (unelevated) processes signal the elevated instance, e.g.
+    // "Nax-StartMenu.exe --exit" from a shortcut. Other accounts, also from other sessions, get no access at all.
+    private const int EventWaitAndSignal = 0x100002;
+
+    private static string EventSecurity()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return $"D:(A;;0x1F0003;;;SY)(A;;0x1F0003;;;BA)(A;;0x{EventWaitAndSignal:X};;;{identity.User!.Value})S:(ML;;NW;;;ME)";
+    }
 
     private static Mutex? s_singleInstance;
 
@@ -163,12 +170,13 @@ public static class Program
     internal static EventWaitHandle CreateSharedEvent(string name, bool manualReset = false)
     {
         EventResetMode mode = manualReset ? EventResetMode.ManualReset : EventResetMode.AutoReset;
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(EventSecurity, 1, out IntPtr descriptor, IntPtr.Zero))
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(EventSecurity(), 1, out IntPtr descriptor, IntPtr.Zero))
             return new EventWaitHandle(false, mode, name);
         try
         {
             var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), SecurityDescriptor = descriptor };
-            IntPtr handle = CreateEvent(ref attributes, manualReset, false, name);
+            // Asks only for the rights the menu uses, so an event the other instance created can be opened as well.
+            IntPtr handle = CreateEventEx(ref attributes, name, manualReset ? CreateEventManualReset : 0, EventWaitAndSignal);
             if (handle == IntPtr.Zero) return new EventWaitHandle(false, mode, name);
             return new EventWaitHandle(false, mode) { SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true) };
         }
@@ -189,8 +197,10 @@ public static class Program
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision, out IntPtr descriptor, IntPtr size);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateEvent(ref SecurityAttributes attributes, bool manualReset, bool initialState, string name);
+    private const uint CreateEventManualReset = 0x1;
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateEventExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateEventEx(ref SecurityAttributes attributes, string name, uint flags, int desiredAccess);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr memory);

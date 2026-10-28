@@ -75,7 +75,9 @@ internal static class StartupTask
     public static int Register(bool? autostart = null)
     {
         string? launcher = Environment.ProcessPath is { } exe ? Path.Combine(Path.GetDirectoryName(exe)!, LauncherFileName) : null;
-        if (launcher is null || !IsInstalledPath(launcher) || !File.Exists(launcher) || !SecureDataFolder.IsTrusted(Path.GetDirectoryName(launcher)!))
+        string programFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Nax-StartMenu");
+        if (launcher is null || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(launcher)), programFolder, StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(launcher) || !SecureDataFolder.IsTrusted(programFolder))
         {
             Log.Write("The start with Windows can only be set up for a copy in a protected Program Files folder.");
             return UnprotectedFolder;

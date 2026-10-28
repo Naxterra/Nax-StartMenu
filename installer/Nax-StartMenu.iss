@@ -70,12 +70,12 @@ english.TaskSetupFailed=The elevated startup task could not be configured. Setup
 german.TaskSetupFailed=Die Aufgabe für den Start mit Administratorrechten konnte nicht eingerichtet werden. Setup hat den Fehlercode %1 zurückgegeben. Führen Sie Setup erneut aus, um die Installation zu reparieren.
 english.DeleteUserData=Also delete the saved Start menu layouts and logs of all users on this PC?%n%nChoose No to keep them for a later installation.
 german.DeleteUserData=Auch die gespeicherten Startmenü-Anordnungen und Protokolle aller Benutzer dieses PCs löschen?%n%nWählen Sie Nein, um sie für eine spätere Installation zu behalten.
-english.NotProgramFiles=Nax-StartMenu can only be installed in the Program Files folder (%1), because the sign-in task starts it with administrator rights.
-german.NotProgramFiles=Nax-StartMenu kann nur im Ordner "Programme" (%1) installiert werden, weil die Aufgabe bei der Anmeldung es mit Administratorrechten startet.
+english.NotProgramFiles=Nax-StartMenu can only be installed in %1, because the sign-in task starts it with administrator rights.
+german.NotProgramFiles=Nax-StartMenu kann nur in %1 installiert werden, weil die Aufgabe bei der Anmeldung es mit Administratorrechten startet.
 english.WrongAccount=Setup runs under a different account than the one signed in at this PC. Sign in with the account that will use the Start menu and run Setup there.
 german.WrongAccount=Setup läuft unter einem anderen Konto als dem an diesem PC angemeldeten. Melden Sie sich mit dem Konto an, das das Startmenü verwenden soll, und führen Sie Setup dort aus.
-english.DataKept=Not all saved Start menu data could be removed safely. Folders that another user can change, or all folders if the app could not start, were left in place. Check these folders and delete what is left yourself:%n%n%1%n%2
-german.DataKept=Nicht alle gespeicherten Startmenü-Daten konnten sicher entfernt werden. Ordner, die ein anderer Benutzer ändern kann, oder alle Ordner, falls die App nicht starten konnte, wurden belassen. Prüfen Sie diese Ordner und löschen Sie die Reste selbst:%n%n%1%n%2
+english.DataKept=Not all saved Start menu data could be removed safely. Folders that another user can change, or all folders if the app could not start, were left in place. Check these folders and delete what is left yourself:%n%n%1%n%2%n%3
+german.DataKept=Nicht alle gespeicherten Startmenü-Daten konnten sicher entfernt werden. Ordner, die ein anderer Benutzer ändern kann, oder alle Ordner, falls die App nicht starten konnte, wurden belassen. Prüfen Sie diese Ordner und löschen Sie die Reste selbst:%n%n%1%n%2%n%3
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -95,12 +95,11 @@ var
   InstallCompleted: Boolean;
   AppCouldNotRun: Boolean;
 
-function IsInsideProgramFiles(Path: String): Boolean;
-var
-  Root: String;
+// The program folder must be exactly Program Files\Nax-StartMenu: Program Files itself or another folder in it would make
+// the owner change below (icacls /T) reach Windows' own files, and UserData would land outside the program's folder.
+function IsExpectedAppDir(Path: String): Boolean;
 begin
-  Root := AddBackslash(ExpandConstant('{commonpf}'));
-  Result := CompareText(Copy(AddBackslash(Path), 1, Length(Root)), Root) = 0;
+  Result := CompareText(RemoveBackslashUnlessRoot(ExpandFileName(Path)), ExpandConstant('{commonpf}\{#AppName}')) = 0;
 end;
 
 procedure StopMenu;
@@ -185,7 +184,7 @@ var
   ResultCode: Integer;
   Removed: Boolean;
 begin
-  if (CurUninstallStep = usPostUninstall) and AppCouldNotRun and IsInsideProgramFiles(ExpandConstant('{app}')) then
+  if (CurUninstallStep = usPostUninstall) and AppCouldNotRun and IsExpectedAppDir(ExpandConstant('{app}')) then
   begin
     DelTree(ExpandConstant('{app}\UserData'), True, True, True);
     RemoveDir(ExpandConstant('{app}'));
@@ -203,7 +202,7 @@ begin
     Removed := ResultCode = 0;
     AppCouldNotRun := (ResultCode <> 0) and (ResultCode <> 1);
     if not Removed and not UninstallSilent then
-      MsgBox(FmtMessage(CustomMessage('DataKept'), [ExpandConstant('{app}\UserData'), ExpandConstant('{commonappdata}\NaxStartMenu')]), mbInformation, MB_OK);
+      MsgBox(FmtMessage(CustomMessage('DataKept'), [ExpandConstant('{app}\UserData'), ExpandConstant('{commonappdata}\NaxStartMenu'), ExpandConstant('{commonappdata}\NaxStartMenu.untrusted-*')]), mbInformation, MB_OK);
     // An old build started the menu through the Run key. The app removes that value, but only for an account where it
     // ran, so the uninstaller removes it for the uninstalling account as well.
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
@@ -213,9 +212,9 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not IsInsideProgramFiles(ExpandConstant('{app}')) then
+  if not IsExpectedAppDir(ExpandConstant('{app}')) then
   begin
-    Result := FmtMessage(CustomMessage('NotProgramFiles'), [ExpandConstant('{commonpf}')]);
+    Result := FmtMessage(CustomMessage('NotProgramFiles'), [ExpandConstant('{commonpf}\{#AppName}')]);
     Exit;
   end;
   // Stop a running copy (installed or a development build) so its files can be replaced.

@@ -502,18 +502,39 @@ internal static class RegressionTests
             Directory.Delete(Path.Combine(programs, "Out"));
             Check(found.Count == 1 && found[0].EndsWith(@"Git\Git Bash.lnk", StringComparison.Ordinal), "Only the real shortcut may be found: " + string.Join(", ", found));
         })));
-        tests.Add(("RegressionTests.cs", "launcher_removes_runtime_settings_and_user_path", "The launcher's environment drops every .NET runtime, profiler and startup-hook setting and replaces PATH with the Windows folders, and keeps other variables.", () =>
+        tests.Add(("RegressionTests.cs", "launcher_keeps_only_allowed_environment", "The launcher's environment is built from an allow-list: the Windows folders come from the machine even when the user set SystemRoot, windir or ProgramFiles, runtime settings and unknown variables are dropped, and only harmless user values stay.", () =>
         {
             var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
             {
+                ["SystemRoot"] = @"C:\Users\x\fake", ["windir"] = @"C:\Users\x\fake", ["ProgramFiles"] = @"C:\Users\x\pf", ["ProgramData"] = @"C:\Users\x\pd",
                 ["DOTNET_STARTUP_HOOKS"] = @"C:\Users\x\evil.dll", ["DOTNET_ROOT"] = @"C:\Users\x\dotnet", ["CORECLR_ENABLE_PROFILING"] = "1",
-                ["corecLR_profiler_path"] = @"C:\Users\x\p.dll", ["COMPlus_EnableDiagnostics"] = "1", ["COR_PROFILER"] = "{1}",
-                ["COREHOST_TRACE"] = "1", ["__COMPAT_LAYER"] = "RunAsInvoker", ["Path"] = @"C:\Users\x\bin;C:\Windows", ["USERNAME"] = "someone",
+                ["COR_PROFILER"] = "{1}", ["__COMPAT_LAYER"] = "RunAsInvoker", ["MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY"] = @"C:\Users\x\war",
+                ["ComSpec"] = @"C:\Users\x\cmd.exe", ["PATHEXT"] = ".EVIL", ["Path"] = @"C:\Users\x\bin", ["SOMETHING_ELSE"] = "1",
+                ["USERNAME"] = "someone", ["LOCALAPPDATA"] = @"C:\Users\someone\AppData\Local",
             };
-            NaxStartMenu.Core.Launch.LaunchEnvironment.Clean(environment, @"C:\Windows");
-            Check(environment.Count == 2, "Only USERNAME and the new PATH may remain: " + string.Join(", ", environment.Keys));
-            Check(environment["USERNAME"] == "someone", "Other variables must be kept.");
+            var folders = new NaxStartMenu.Core.Launch.SystemFolders(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)",
+                @"C:\Program Files\Common Files", @"C:\Program Files (x86)\Common Files", @"C:\ProgramData", @"C:\Users\Public");
+            NaxStartMenu.Core.Launch.LaunchEnvironment.Clean(environment, folders);
+            Check(environment["SystemRoot"] == @"C:\Windows" && environment["windir"] == @"C:\Windows", "SystemRoot and windir must come from the machine.");
+            Check(environment["ProgramFiles"] == @"C:\Program Files" && environment["ProgramData"] == @"C:\ProgramData", "The program folders must come from the machine.");
+            Check(environment["ComSpec"] == @"C:\Windows\System32\cmd.exe" && environment["PATHEXT"] != ".EVIL", "ComSpec and PATHEXT must be the Windows defaults.");
             Check(environment["Path"] == @"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0", "PATH must hold only the Windows folders.");
+            Check(environment["USERNAME"] == "someone" && environment["LOCALAPPDATA"] == @"C:\Users\someone\AppData\Local", "Harmless user values must stay.");
+            string[] dropped = ["DOTNET_STARTUP_HOOKS", "DOTNET_ROOT", "CORECLR_ENABLE_PROFILING", "COR_PROFILER", "__COMPAT_LAYER", "MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY", "SOMETHING_ELSE", "DOTNET_DISABLE_GUI_ERRORS"];
+            Check(dropped.All(name => !environment.ContainsKey(name)), "Runtime settings and unknown variables must be gone: " + string.Join(", ", environment.Keys));
+            NaxStartMenu.Core.Launch.LaunchEnvironment.Clean(environment, folders, helperMode: true);
+            Check(environment.GetValueOrDefault("DOTNET_DISABLE_GUI_ERRORS") == "1", "Setup's helper steps must never wait on a runtime error dialog.");
+        }));
+        tests.Add(("RegressionTests.cs", "tile_dragged_into_group_holding_the_app_replaces_its_tile", "Dragging a tile from one group into another that already shows the same app leaves one tile there, in the cell the placeholder showed.", () =>
+        {
+            StartLayout layout = StartLayout.CreateEmpty("A");
+            TileGroup a = layout.AllGroups.Single();
+            a.Tiles.AddRange(["edge", "other"]);
+            TileGroup b = layout.AddGroup(1, int.MaxValue, "B");
+            b.Tiles.AddRange(["x", "edge", "y"]);
+            layout.PlaceTileAtCell("edge", b.Id, 0, new TileSource(a.Id, 0));
+            Check(string.Join(",", a.Tiles) == "other", "The source group must lose the tile.");
+            Check(string.Join(",", b.Tiles) == "edge,x,y", "The target group must hold the app once, in the first cell: " + string.Join(",", b.Tiles));
         }));
         tests.Add(("RegressionTests.cs", "moved_aside_layout_writable_by_others_is_not_taken_over", "A layout file in a moved-aside folder is read only when it belongs to the user and nobody else may write it; a file that everyone may change is refused.", () => WithLayoutFile(path =>
         {
@@ -599,7 +620,9 @@ internal static class RegressionTests
 
     private static void WithLayoutFile(Action<string> test)
     {
-        string directory = Path.Combine(AppContext.BaseDirectory, "layout-test-" + Guid.NewGuid().ToString("N"));
+        // Under the short temp folder, not the build output: mklink, which some tests use for junctions, fails on paths
+        // longer than 260 characters, as in a deeply nested checkout.
+        string directory = Path.Combine(Path.GetTempPath(), "nsm-test-" + Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(directory);
         try
         {

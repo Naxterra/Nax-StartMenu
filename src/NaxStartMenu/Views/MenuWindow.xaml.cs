@@ -35,6 +35,9 @@ public sealed partial class MenuWindow : Window
 
     private readonly IntPtr _hwnd;
     private readonly ShellWorker _shell = new();
+    // Icons have their own shell thread: one icon that hangs (a pin on a dead share, a broken shell extension) must not
+    // stop the app list from being read again.
+    private readonly ShellWorker _icons = new();
     private readonly LayoutStore _store = LayoutStore.Default;
     private readonly Dictionary<string, AppItem> _items = new(StringComparer.OrdinalIgnoreCase);
     private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
@@ -294,6 +297,7 @@ public sealed partial class MenuWindow : Window
     {
         _visible = false;
         _shell.Dispose();
+        _icons.Dispose();
         Activated -= OnActivated;
         Close();
     }
@@ -676,7 +680,7 @@ public sealed partial class MenuWindow : Window
         if (item.IconRequested) return;
         item.IconRequested = true;
         string id = item.Id;
-        _shell.Post(() =>
+        _icons.Post(() =>
         {
             IconPixels? pixels = AppCatalog.GetIcon(id, _iconPixels);
             if (pixels is null) return;
@@ -846,7 +850,7 @@ public sealed partial class MenuWindow : Window
     {
         var flyout = new MenuFlyout();
         flyout.Items.Add(MenuItem(Loc.Open, "", () => Launch(item, asAdministrator: false)));
-        bool desktopApp = AppLauncher.TryGetFilePath(item.Id) is not null;
+        bool desktopApp = AppLauncher.IsDesktopAppId(item.Id); // no disk access on the UI thread
         if (desktopApp)
         {
             flyout.Items.Add(MenuItem(Loc.RunAsAdministrator, "", () => Launch(item, asAdministrator: true)));
@@ -1065,7 +1069,17 @@ public sealed partial class MenuWindow : Window
                 _autostart = null;
                 Task.Run(() =>
                 {
-                    bool changed = StartupTask.SetAutostart(wanted);
+                    bool changed;
+                    try
+                    {
+                        changed = StartupTask.SetAutostart(wanted);
+                    }
+                    catch (Exception ex)
+                    {
+                        // An unexpected task definition (edited by hand, for example) must not leave the switch disabled.
+                        Log.Write("Changing the start with Windows failed: " + ex.Message);
+                        changed = false;
+                    }
                     DispatcherQueue.TryEnqueue(() => _autostart = changed ? wanted : !wanted);
                 });
             };
@@ -1084,8 +1098,15 @@ public sealed partial class MenuWindow : Window
         if (!AppLauncher.IsElevated) return;
         Task.Run(() =>
         {
-            bool enabled = StartupTask.IsAutostartEnabled();
-            DispatcherQueue.TryEnqueue(() => _autostart = enabled);
+            try
+            {
+                bool enabled = StartupTask.IsAutostartEnabled();
+                DispatcherQueue.TryEnqueue(() => _autostart = enabled);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Reading the start with Windows failed: " + ex.Message);
+            }
         });
     }
 

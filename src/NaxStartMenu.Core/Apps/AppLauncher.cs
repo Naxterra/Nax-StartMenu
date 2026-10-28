@@ -126,13 +126,25 @@ public static class AppLauncher
         return Path.IsPathFullyQualified(path) ? path : null;
     }
 
-    public static bool CanRunAsAdministrator(string appId) => TryGetFilePath(appId) is not null;
+    /// <summary>
+    /// True for the id of a desktop program (a path to an .exe), judged from the id alone. It touches no disk, so the
+    /// UI thread can ask it for a menu even when the path lies on a server that does not answer.
+    /// </summary>
+    public static bool IsDesktopAppId(string appId) =>
+        ResolvePath(appId) is { } path && string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase);
 
+    public static bool CanRunAsAdministrator(string appId) => IsDesktopAppId(appId);
+
+    /// <summary>Shows the program file in Explorer; the file is looked up on a background thread.</summary>
     public static void OpenFileLocation(string appId, Action<Exception>? onError = null)
     {
-        string? path = TryGetFilePath(appId);
-        if (path is null) return;
-        OpenShellTarget("explorer.exe", $"/select,\"{path}\"", onError);
+        RunOnSta(() =>
+        {
+            string? path = TryGetFilePath(appId);
+            if (path is null) return;
+            if (IsElevated) UnelevatedLauncher.ShellExecute("explorer.exe", $"/select,\"{path}\"");
+            else Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }, onError);
     }
 
     /// <summary>Opens a shell target such as "shell:Downloads" or "ms-settings:", unelevated.</summary>
