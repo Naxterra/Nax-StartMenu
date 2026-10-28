@@ -366,8 +366,10 @@ internal sealed class StartTrigger : IDisposable
 
     /// <summary>
     /// The Start button rectangle comes from a lookup up to half a second old. In that time an auto-hide taskbar can slide
-    /// away or a full-screen window can cover it, so the click must also land on a visible taskbar that no full-screen
-    /// window covers. Only window-manager reads are used here (no messages are sent), so the hook never waits.
+    /// away, so the click must also land on a visible taskbar right now. Whether a full-screen app covers it comes from
+    /// Windows' own report, refreshed with the rectangles every half second; in the first half second after an app goes
+    /// full screen, a click on the Start button's place can still open the menu. Only window-manager reads and that
+    /// cached report are used here (no messages are sent, the shell is not asked), so the hook never waits.
     /// </summary>
     private bool IsOnVisibleTaskbar(Point point)
     {

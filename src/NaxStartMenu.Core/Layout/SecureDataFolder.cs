@@ -142,15 +142,18 @@ public static class SecureDataFolder
                 // The source is first copied completely to a temporary file next to the target and only then swapped in,
                 // so an interrupted copy can never leave a half-written layout.json.
                 string temp = Path.Combine(target, $"layout.uninstall-{Guid.NewGuid():N}.tmp");
-                File.Copy(source, temp);
                 try
                 {
+                    File.Copy(source, temp);
                     if (!File.Exists(layout)) File.Move(temp, layout);
                     else if (File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(layout)) File.Replace(temp, layout, dated, ignoreMetadataErrors: true);
                     else File.Move(temp, dated);
                 }
                 finally
                 {
+                    // File.Replace can fail after renaming layout.json to the dated copy; then that copy goes back, so the
+                    // menu still finds a layout. A half-copied temporary file is always removed.
+                    if (!File.Exists(layout) && File.Exists(dated)) File.Move(dated, layout);
                     if (File.Exists(temp)) File.Delete(temp);
                 }
             }

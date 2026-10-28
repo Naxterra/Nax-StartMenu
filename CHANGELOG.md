@@ -2,8 +2,8 @@
 
 ## 0.1.3
 
-- A click on the Start button is no longer lost next to a normal window that is sized to the whole screen while the taskbar hides itself. A window now only counts as covering the taskbar when Windows also reports a full-screen app (a game, a video or a presentation).
-- When uninstalling keeps the layouts, the layout that moves to `%ProgramData%` is copied completely first and then swapped in, so an interrupted uninstall cannot leave a half-written layout, and a second run in the same second no longer fails on the name of the dated copy.
+- A window now only counts as covering the taskbar for Start button clicks when Windows itself also reports a full-screen app (a game, a video or a presentation). This is meant to keep a click on the Start button from being lost next to a normal window that is sized to the whole screen while the taskbar hides itself; it depends on Windows' own judgment and was not tested with an auto-hidden taskbar.
+- When uninstalling keeps the layouts, the layout that moves to `%ProgramData%` is copied completely first and then swapped in, so an interrupted uninstall cannot leave a half-written layout or no layout at all, and a second run in the same second no longer fails on the name of the dated copy.
 - The notice about an older layout that could not be taken over now gives the reason in the menu's language (file in use, access denied, disk full) instead of Windows' message with the full path.
 
 ## 0.1.2
