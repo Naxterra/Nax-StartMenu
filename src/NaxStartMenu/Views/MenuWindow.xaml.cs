@@ -165,6 +165,7 @@ public sealed partial class MenuWindow : Window
 
     private void ShowMenu(TriggerEvent trigger)
     {
+        RetireReloadNotice();
         ReloadAfterError();
         RetryUnavailableLayout();
         UpdateStorageNotice();
@@ -172,6 +173,7 @@ public sealed partial class MenuWindow : Window
         PositionFor(trigger);
         _lastTrigger = trigger;
         _visible = true;
+        if (_reloadedAfterError) _reloadNoticeShown = true;
         AppWindow.Show(true);
         bool focused = ForceForeground();
         SearchBox.Focus(FocusState.Programmatic);
@@ -347,22 +349,36 @@ public sealed partial class MenuWindow : Window
         RenderGroups();
     }
 
+    /// <summary>
+    /// Shows every notice that applies: at most one storage problem, the reload after an error (once, while the menu is
+    /// open) and anything the data folder setup has to say.
+    /// </summary>
     private void UpdateStorageNotice()
     {
-        string? notice =
-            LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice + (DataFolderSetup.Problem is { } problem ? $" ({problem})" : "")
-            : _layoutUnavailable ? Loc.LayoutLockedNotice
-            : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
-            : _reloadedAfterError ? Loc.RecoveredFromErrorNotice
-            : DataFolderSetup.Notice;
-        StorageNotice.Text = notice ?? "";
-        StorageNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
+        try
+        {
+            string? problem =
+                LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice + (DataFolderSetup.Problem is { } reason ? $" ({reason})" : "")
+                : _layoutUnavailable ? Loc.LayoutLockedNotice
+                : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
+                : null;
+            string?[] notices = [problem, _reloadedAfterError ? Loc.RecoveredFromErrorNotice : null, DataFolderSetup.Notice];
+            string text = string.Join(Environment.NewLine, notices.Where(notice => notice is not null));
+            StorageNotice.Text = text;
+            StorageNotice.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (_reloadedAfterError && _visible) _reloadNoticeShown = true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Showing the storage notice failed: " + ex.Message);
+        }
     }
 
     /// <summary>
     /// Called after an error that the app caught and went on from. A layout change may have stopped halfway, so it is
-    /// not saved: any drag is cancelled, the saved layout is loaded again right away, and the menu says so, so a change
-    /// never disappears unnoticed.
+    /// not saved: any drag is cancelled, the saved layout is loaded again, and the menu says so, so a change never
+    /// disappears unnoticed. The reload happens at once, but at most once in ten seconds: an error that comes back on
+    /// every render would otherwise reload and render without end, so a repeat waits for the next open of the menu.
     /// </summary>
     internal void RecoverFromError()
     {
@@ -375,17 +391,22 @@ public sealed partial class MenuWindow : Window
         {
             Log.Write("Cancelling the drag after an error failed: " + ex.Message);
         }
+        if (Stopwatch.GetElapsedTime(_lastAutomaticReload) < TimeSpan.FromSeconds(10)) return;
+        _lastAutomaticReload = Stopwatch.GetTimestamp();
         DispatcherQueue.TryEnqueue(ReloadAfterError);
     }
 
     private bool _recoveringFromError;
     private bool _reloadedAfterError;
+    private bool _reloadNoticeShown;
+    private long _lastAutomaticReload = -Stopwatch.Frequency * 60;
 
     private void ReloadAfterError()
     {
         if (!_recoveringFromError) return;
         _recoveringFromError = false;
         _reloadedAfterError = true;
+        _reloadNoticeShown = false;
         _renaming = null;
         try
         {
@@ -398,6 +419,14 @@ public sealed partial class MenuWindow : Window
             Log.Write("Reloading the layout after an error failed: " + ex.Message);
         }
         UpdateStorageNotice();
+    }
+
+    /// <summary>The reload notice is shown at one open of the menu; afterwards it goes away.</summary>
+    private void RetireReloadNotice()
+    {
+        if (!_reloadNoticeShown) return;
+        _reloadedAfterError = false;
+        _reloadNoticeShown = false;
     }
 
     private void SaveLayout()

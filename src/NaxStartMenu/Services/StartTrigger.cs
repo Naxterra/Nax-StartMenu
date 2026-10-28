@@ -388,19 +388,23 @@ internal sealed class StartTrigger : IDisposable
         IntPtr foreground = GetForegroundWindow();
         if (foreground == IntPtr.Zero || foreground == reference) return false;
         IntPtr monitorHandle = MonitorFromWindow(reference, MonitorDefaultToNearest);
-        return MonitorFromWindow(foreground, MonitorDefaultToNearest) == monitorHandle && FillsMonitor(foreground, monitorHandle);
+        return MonitorFromWindow(foreground, MonitorDefaultToNearest) == monitorHandle && FillsMonitor(foreground, monitorHandle, countMaximized: false);
     }
 
-    /// <summary>True when the foreground window fills the monitor it is on (see <see cref="ForegroundFillsMonitorOf"/>).</summary>
+    /// <summary>
+    /// True when the foreground window covers the whole monitor it is on, maximized or not. Used for Remote Desktop and
+    /// virtual machine windows, whose full-screen window may carry the maximized style; a merely maximized window of
+    /// theirs leaves the taskbar area free and so does not cover the monitor.
+    /// </summary>
     private static bool ForegroundFillsItsMonitor()
     {
         IntPtr foreground = GetForegroundWindow();
-        return foreground != IntPtr.Zero && FillsMonitor(foreground, MonitorFromWindow(foreground, MonitorDefaultToNearest));
+        return foreground != IntPtr.Zero && FillsMonitor(foreground, MonitorFromWindow(foreground, MonitorDefaultToNearest), countMaximized: true);
     }
 
-    private static bool FillsMonitor(IntPtr foreground, IntPtr monitorHandle)
+    private static bool FillsMonitor(IntPtr foreground, IntPtr monitorHandle, bool countMaximized)
     {
-        if (IsZoomed(foreground) || !GetWindowRect(foreground, out Rect window)) return false;
+        if ((!countMaximized && IsZoomed(foreground)) || !GetWindowRect(foreground, out Rect window)) return false;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitorHandle, ref info)) return false;
         Rect monitor = info.Monitor;
