@@ -353,14 +353,16 @@ public sealed partial class MenuWindow : Window
             LayoutStore.StorageDisabled ? Loc.StorageDisabledNotice + (DataFolderSetup.Problem is { } problem ? $" ({problem})" : "")
             : _layoutUnavailable ? Loc.LayoutLockedNotice
             : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
+            : _reloadedAfterError ? Loc.RecoveredFromErrorNotice
             : DataFolderSetup.Notice;
         StorageNotice.Text = notice ?? "";
         StorageNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>
-    /// Called after an error that the app caught and went on from. A layout change may have stopped halfway, so nothing
-    /// is saved from now on, any drag is cancelled, and the saved layout is loaded again the next time the menu opens.
+    /// Called after an error that the app caught and went on from. A layout change may have stopped halfway, so it is
+    /// not saved: any drag is cancelled, the saved layout is loaded again right away, and the menu says so, so a change
+    /// never disappears unnoticed.
     /// </summary>
     internal void RecoverFromError()
     {
@@ -373,18 +375,29 @@ public sealed partial class MenuWindow : Window
         {
             Log.Write("Cancelling the drag after an error failed: " + ex.Message);
         }
+        DispatcherQueue.TryEnqueue(ReloadAfterError);
     }
 
     private bool _recoveringFromError;
+    private bool _reloadedAfterError;
 
     private void ReloadAfterError()
     {
         if (!_recoveringFromError) return;
         _recoveringFromError = false;
+        _reloadedAfterError = true;
         _renaming = null;
-        _layout = LoadLayout(quick: true);
-        Log.Write("Reloaded the saved layout after an error.");
-        RenderGroups();
+        try
+        {
+            _layout = LoadLayout(quick: true);
+            Log.Write("Reloaded the saved layout after an error.");
+            RenderGroups();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Reloading the layout after an error failed: " + ex.Message);
+        }
+        UpdateStorageNotice();
     }
 
     private void SaveLayout()
@@ -570,25 +583,40 @@ public sealed partial class MenuWindow : Window
             Log.Write($"{logText} was skipped, because no backup of the layout could be made: {string.Join(", ", ids)}");
             return;
         }
-        _beforeCleanup = (System.Text.Json.JsonSerializer.Serialize(_layout), ids);
+        // Remember where each removed tile was, so the undo can put back exactly these tiles and nothing else.
+        var places = new List<(string GroupId, int Index, string AppId)>();
+        foreach (TileGroup group in _layout.AllGroups)
+        {
+            for (int i = 0; i < group.Tiles.Count; i++)
+            {
+                if (ids.Any(id => StartLayout.SameApp(id, group.Tiles[i]))) places.Add((group.Id, i, group.Tiles[i]));
+            }
+        }
+        _beforeCleanup = places;
         foreach (string id in ids) _layout.Unpin(id);
         Log.Write($"{logText}: {string.Join(", ", ids)}");
         SaveLayout();
         RenderGroups();
     }
 
-    /// <summary>The layout before the last removal of uninstalled tiles in this session, for the undo command.</summary>
-    private (string Layout, List<string> Removed)? _beforeCleanup;
+    /// <summary>Where the tiles of the last removal of uninstalled apps in this session were, for the undo command.</summary>
+    private List<(string GroupId, int Index, string AppId)>? _beforeCleanup;
 
-    /// <summary>Brings the tiles of the last cleanup back; they are not removed automatically again in this session.</summary>
+    /// <summary>
+    /// Puts the tiles of the last cleanup back where they were, in groups that still exist, and changes nothing else, so
+    /// everything the user did since stays. They are not removed automatically again in this session.
+    /// </summary>
     private void UndoCleanup()
     {
-        if (_beforeCleanup is not { } before || _layoutUnavailable || _drag is not null || _renaming is not null) return;
-        if (LayoutStore.Parse(before.Layout, out _) is not { } layout) return;
-        _uninstalledPins.Keep(before.Removed);
+        if (_beforeCleanup is not { } places || _layoutUnavailable || _drag is not null || _renaming is not null) return;
         _beforeCleanup = null;
-        _layout = layout;
-        Log.Write("Restored the tiles removed by the last cleanup: " + string.Join(", ", before.Removed));
+        _uninstalledPins.Keep(places.Select(place => place.AppId));
+        foreach ((string groupId, int index, string appId) in places.OrderBy(place => place.Index))
+        {
+            if (_layout.FindGroup(groupId) is not { } group || StartLayout.IndexOfApp(group.Tiles, appId) >= 0) continue;
+            group.Tiles.Insert(Math.Min(index, group.Tiles.Count), appId);
+        }
+        Log.Write("Restored the tiles removed by the last cleanup: " + string.Join(", ", places.Select(place => place.AppId)));
         SaveLayout();
         RenderGroups();
     }
@@ -972,7 +1000,7 @@ public sealed partial class MenuWindow : Window
         }
         if (_beforeCleanup is { } before)
         {
-            flyout.Items.Add(MenuItem($"{Loc.UndoCleanup} ({before.Removed.Count})", "", UndoCleanup));
+            flyout.Items.Add(MenuItem($"{Loc.UndoCleanup} ({before.Count})", "", UndoCleanup));
         }
         if (Start11Import.IsAvailable())
         {

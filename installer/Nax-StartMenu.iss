@@ -138,6 +138,10 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    // The task is only set up for a program folder owned by the administrators. A Setup run with a full administrator
+    // token (the built-in Administrator account, or with UAC turned off) creates it with the account itself as owner,
+    // so the owner is set explicitly (S-1-5-32-544 is the Administrators group).
+    Exec(ExpandConstant('{sys}\icacls.exe'), '"' + ExpandConstant('{app}') + '" /setowner *S-1-5-32-544 /T /C /Q', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     // Through the launcher, so the elevated helper step also starts without the user's runtime settings.
     if not Exec(ExpandConstant('{app}\{#LauncherExeName}'), '--register-task', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       ResultCode := -1;
@@ -151,12 +155,14 @@ begin
     if ResultCode <> 0 then
       FailTaskSetup(ResultCode);
   end;
+  // Only a run whose task setup worked counts as complete. Otherwise the menu that PrepareToInstall stopped is started
+  // again through the existing task, so the user is not left without one until the next sign-in.
   if CurStep = ssDone then
-    InstallCompleted := True;
+    InstallCompleted := not TaskSetupFailed;
 end;
 
-// An update that fails or is cancelled after PrepareToInstall stopped the menu would leave the user without one, so the
-// existing task is started again.
+// An update that fails, is cancelled or could not set up the task after PrepareToInstall stopped the menu would leave
+// the user without one, so the existing task is started again.
 procedure DeinitializeSetup;
 var
   ResultCode: Integer;

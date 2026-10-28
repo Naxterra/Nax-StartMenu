@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -13,6 +14,7 @@ namespace NaxStartMenu.Core.Native;
 public static class VerifiedFile
 {
     private const uint GenericRead = 0x80000000;
+    private const uint ReadControl = 0x00020000;
     private const uint FileShareRead = 0x1;
     private const uint OpenExisting = 3;
     private const uint FileFlagOpenReparsePoint = 0x00200000;
@@ -20,15 +22,20 @@ public static class VerifiedFile
     private const uint FileAttributeDirectory = 0x10;
 
     /// <summary>The file's text, or null when the file is missing or is not exactly what <paramref name="path"/> names.</summary>
-    public static string? ReadAllText(string path)
+    /// <param name="accept">
+    /// Optionally checks the owner and permissions of the opened file itself, so the file that is checked is the one
+    /// that is read; null means no such check.
+    /// </param>
+    public static string? ReadAllText(string path, Func<FileSecurity, bool>? accept = null)
     {
         string expected = Path.GetFullPath(path);
-        using SafeFileHandle handle = CreateFile(expected, GenericRead, FileShareRead, IntPtr.Zero, OpenExisting, FileFlagOpenReparsePoint, IntPtr.Zero);
+        using SafeFileHandle handle = CreateFile(expected, GenericRead | ReadControl, FileShareRead, IntPtr.Zero, OpenExisting, FileFlagOpenReparsePoint, IntPtr.Zero);
         if (handle.IsInvalid) return null;
         if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info)) return null;
         if ((info.Attributes & (FileAttributeReparsePoint | FileAttributeDirectory)) != 0 || info.NumberOfLinks != 1) return null;
         if (!string.Equals(FinalPath(handle), expected, StringComparison.OrdinalIgnoreCase)) return null;
         using var stream = new FileStream(handle, FileAccess.Read);
+        if (accept is not null && !accept(stream.GetAccessControl())) return null;
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }

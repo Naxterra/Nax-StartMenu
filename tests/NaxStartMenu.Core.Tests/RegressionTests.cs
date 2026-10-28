@@ -515,6 +515,28 @@ internal static class RegressionTests
             Check(environment["USERNAME"] == "someone", "Other variables must be kept.");
             Check(environment["Path"] == @"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0", "PATH must hold only the Windows folders.");
         }));
+        tests.Add(("RegressionTests.cs", "moved_aside_layout_writable_by_others_is_not_taken_over", "A layout file in a moved-aside folder is read only when it belongs to the user and nobody else may write it; a file that everyone may change is refused.", () => WithLayoutFile(path =>
+        {
+            File.WriteAllText(path, "{\"Columns\":[]}");
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var user = identity.User!;
+            var file = new FileInfo(path);
+            // A clean permission list as the user's own data would have: the user, SYSTEM and the administrators only (the
+            // test folder may inherit write rights for all users, which the check rightly refuses).
+            var own = new System.Security.AccessControl.FileSecurity();
+            own.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            foreach (var sid in new[] { user, new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null), new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null) })
+                own.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            file.SetAccessControl(own);
+            Func<System.Security.AccessControl.FileSecurity, bool> accept = security => SecureDataFolder.IsOnlyWritableBy(security, user);
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(path, accept) is not null, "The user's own file must be read.");
+            var security = file.GetAccessControl();
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null),
+                System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.AccessControlType.Allow));
+            file.SetAccessControl(security);
+            Check(NaxStartMenu.Core.Native.VerifiedFile.ReadAllText(path, accept) is null, "A file everyone may change must be refused.");
+        })));
         tests.Add(("RegressionTests.cs", "data_removal_deletes_read_only_files", "A read-only file in a trusted data folder is deleted like any other, so uninstalling does not report it as left behind.", () => WithLayoutFile(path =>
         {
             string root = Path.Combine(Path.GetDirectoryName(path)!, "data");

@@ -165,6 +165,23 @@ public static class SecureDataFolder
         }
     }
 
+    /// <summary>
+    /// True when a file belongs to <paramref name="user"/> or an administrative account and nobody else may write it.
+    /// A layout in a folder that was moved aside as untrusted is only taken over when this holds for the opened file, so
+    /// another user cannot plant a layout for this user by creating the folder in advance.
+    /// </summary>
+    public static bool IsOnlyWritableBy(FileSystemSecurity security, SecurityIdentifier user)
+    {
+        if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || (owner != user && !IsAdministrative(owner))) return false;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || rule.IdentityReference is not SecurityIdentifier sid) continue;
+            if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0 || sid == user || IsAdministrative(sid)) continue;
+            if ((rule.FileSystemRights & WriteRights) != 0 || ((int)rule.FileSystemRights & GenericWriteBits) != 0) return false;
+        }
+        return true;
+    }
+
     private static void Ensure(string path, SecurityIdentifier reader)
     {
         if ((Directory.Exists(path) || File.Exists(path) || IsDanglingLink(path)) && !IsTrusted(path))

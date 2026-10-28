@@ -165,9 +165,9 @@ internal sealed class StartTrigger : IDisposable
             Interlocked.Exchange(ref _renewalPending, 0);
     }
 
-    // Remote Desktop and virtual machine windows send the Windows key to the other computer; while one is in front, the
-    // key is left alone. The process name is looked up once per process id; this asks only the kernel and never waits
-    // for disk or another process.
+    // Remote Desktop and virtual machine windows send the Windows key to the other computer when they fill the screen
+    // (their default); then the key is left alone. In a window it stays local, so the menu opens as usual. The process
+    // name is looked up once per process id; this asks only the kernel and never waits for disk or another process.
     private static readonly HashSet<string> s_remoteClients = new(StringComparer.OrdinalIgnoreCase)
     {
         "mstsc.exe", "msrdc.exe", "msrdcw.exe", "vmconnect.exe", "vmware.exe", "vmware-vmx.exe", "VirtualBoxVM.exe", "Windows365.exe",
@@ -180,7 +180,7 @@ internal sealed class StartTrigger : IDisposable
     {
         IntPtr window = GetForegroundWindow();
         if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out uint processId) == 0) return false;
-        if (processId == _lastForegroundProcess) return _lastForegroundIsRemote;
+        if (processId == _lastForegroundProcess) return _lastForegroundIsRemote && ForegroundFillsItsMonitor();
         bool remote = false;
         IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
         if (process != IntPtr.Zero)
@@ -198,7 +198,7 @@ internal sealed class StartTrigger : IDisposable
         }
         _lastForegroundProcess = processId;
         _lastForegroundIsRemote = remote;
-        return remote;
+        return remote && ForegroundFillsItsMonitor();
     }
 
     private const uint ProcessQueryLimitedInformation = 0x1000;
@@ -247,8 +247,10 @@ internal sealed class StartTrigger : IDisposable
 
         if (vk == VkEscape)
         {
-            // Holding Ctrl+Esc repeats the key-down; those repeats are swallowed without toggling the menu again.
-            if (down && _swallowEscapeUp && IsPressed(VkControl)) return 1;
+            // Holding Ctrl+Esc repeats the key-down; those repeats are swallowed without toggling the menu again. A repeat is
+            // recognized from the key's real state (in a low-level hook it still shows the state before this event), so a
+            // missed release can never make later presses count as repeats, and Ctrl+Shift+Esc always passes.
+            if (down && _swallowEscapeUp && IsPressed(VkEscape) && IsPressed(VkControl) && !IsPressed(VkShift)) return 1;
             if (down) _swallowEscapeUp = false; // a new press: an older swallowed release can no longer come
             if (down && Enabled && IsPressed(VkControl) && !IsPressed(VkMenu) && !IsPressed(VkShift) && !winHeld && !RemoteClientInFront())
             {
@@ -361,22 +363,46 @@ internal sealed class StartTrigger : IDisposable
     /// </summary>
     private static bool IsOnVisibleTaskbar(Point point)
     {
-        IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
-        while (taskbar != IntPtr.Zero)
+        // The primary taskbar and each secondary one are looked up on their own, independent of their order on screen
+        // (a clicked secondary taskbar moves above the primary one).
+        if (IsOnTaskbar(FindWindow("Shell_TrayWnd", null), point)) return true;
+        for (IntPtr taskbar = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); taskbar != IntPtr.Zero;
+             taskbar = FindWindowEx(IntPtr.Zero, taskbar, "Shell_SecondaryTrayWnd", null))
         {
-            if (IsWindowVisible(taskbar) && GetWindowRect(taskbar, out Rect rect) && rect.Contains(point)) return !IsFullScreenWindowOver(taskbar);
-            taskbar = FindWindowEx(IntPtr.Zero, taskbar, "Shell_SecondaryTrayWnd", null);
+            if (IsOnTaskbar(taskbar, point)) return true;
         }
         return false;
     }
 
-    private static bool IsFullScreenWindowOver(IntPtr taskbar)
+    private static bool IsOnTaskbar(IntPtr taskbar, Point point) =>
+        taskbar != IntPtr.Zero && IsWindowVisible(taskbar) && GetWindowRect(taskbar, out Rect rect) && rect.Contains(point)
+        && !ForegroundFillsMonitorOf(taskbar);
+
+    /// <summary>
+    /// True when the foreground window fills the whole monitor of <paramref name="reference"/> as a full-screen window does
+    /// (a game, a video, a full-screen remote desktop). A maximized window does not count: its invisible borders reach past
+    /// the monitor edges as well, but it leaves the taskbar usable.
+    /// </summary>
+    private static bool ForegroundFillsMonitorOf(IntPtr reference)
     {
         IntPtr foreground = GetForegroundWindow();
-        if (foreground == IntPtr.Zero || foreground == taskbar || !GetWindowRect(foreground, out Rect window)) return false;
+        if (foreground == IntPtr.Zero || foreground == reference) return false;
+        IntPtr monitorHandle = MonitorFromWindow(reference, MonitorDefaultToNearest);
+        return MonitorFromWindow(foreground, MonitorDefaultToNearest) == monitorHandle && FillsMonitor(foreground, monitorHandle);
+    }
+
+    /// <summary>True when the foreground window fills the monitor it is on (see <see cref="ForegroundFillsMonitorOf"/>).</summary>
+    private static bool ForegroundFillsItsMonitor()
+    {
+        IntPtr foreground = GetForegroundWindow();
+        return foreground != IntPtr.Zero && FillsMonitor(foreground, MonitorFromWindow(foreground, MonitorDefaultToNearest));
+    }
+
+    private static bool FillsMonitor(IntPtr foreground, IntPtr monitorHandle)
+    {
+        if (IsZoomed(foreground) || !GetWindowRect(foreground, out Rect window)) return false;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(MonitorFromWindow(taskbar, MonitorDefaultToNearest), ref info)) return false;
-        if (MonitorFromWindow(foreground, MonitorDefaultToNearest) != MonitorFromWindow(taskbar, MonitorDefaultToNearest)) return false;
+        if (!GetMonitorInfo(monitorHandle, ref info)) return false;
         Rect monitor = info.Monitor;
         var className = new System.Text.StringBuilder(64);
         GetClassName(foreground, className, className.Capacity);
@@ -384,6 +410,9 @@ internal sealed class StartTrigger : IDisposable
         if (className.ToString() is "Progman" or "WorkerW") return false;
         return window.Left <= monitor.Left && window.Top <= monitor.Top && window.Right >= monitor.Right && window.Bottom >= monitor.Bottom;
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr window);
 
     public void Dispose()
     {
