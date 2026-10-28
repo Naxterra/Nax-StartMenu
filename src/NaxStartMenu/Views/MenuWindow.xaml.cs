@@ -362,7 +362,12 @@ public sealed partial class MenuWindow : Window
                 : _layoutUnavailable ? Loc.LayoutLockedNotice
                 : _saveError is { } error ? $"{Loc.SaveFailedNotice} ({error})"
                 : null;
-            string?[] notices = [problem, _reloadedAfterError ? Loc.RecoveredFromErrorNotice : null, DataFolderSetup.Notice];
+            string?[] notices =
+            [
+                problem,
+                _recoveringFromError ? Loc.ChangesPausedAfterErrorNotice : _reloadedAfterError ? Loc.RecoveredFromErrorNotice : null,
+                DataFolderSetup.Notice,
+            ];
             string text = string.Join(Environment.NewLine, notices.Where(notice => notice is not null));
             StorageNotice.Text = text;
             StorageNotice.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -391,7 +396,12 @@ public sealed partial class MenuWindow : Window
         {
             Log.Write("Cancelling the drag after an error failed: " + ex.Message);
         }
-        if (Stopwatch.GetElapsedTime(_lastAutomaticReload) < TimeSpan.FromSeconds(10)) return;
+        if (Stopwatch.GetElapsedTime(_lastAutomaticReload) < TimeSpan.FromSeconds(10))
+        {
+            // The reload waits for the next open; until then changes are not saved, and the menu says so right away.
+            DispatcherQueue.TryEnqueue(UpdateStorageNotice);
+            return;
+        }
         _lastAutomaticReload = Stopwatch.GetTimestamp();
         DispatcherQueue.TryEnqueue(ReloadAfterError);
     }

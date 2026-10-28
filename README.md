@@ -33,7 +33,7 @@ Command line: `Nax-StartMenu.exe --show` toggles the menu, and `--exit` stops th
 
 ## Data
 
-The installed (elevated) menu keeps its data in `%ProgramData%\NaxStartMenu\<user SID>`. That folder belongs to Administrators, and the user may only read it, so no normal-rights program can redirect the elevated menu's writes. If that folder cannot be secured (for example because another user created it first and keeps it open), the menu uses `UserData\<user SID>` inside its program folder, where normal users cannot create anything. A copy started without administrator rights (for example a development build) uses `%LOCALAPPDATA%\NaxStartMenu`. The elevated menu takes an existing layout over from there once, reading it only through a verified file handle so that a link swapped in at that moment is refused. If the old file is locked at that moment, the next start tries once more.
+The installed (elevated) menu keeps its data in `%ProgramData%\NaxStartMenu\<user SID>`. That folder belongs to Administrators, and the user may only read it, so no normal-rights program can redirect the elevated menu's writes. If that folder cannot be secured (for example because another user created it first and keeps it open), the menu uses `UserData\<user SID>` inside its program folder, where normal users cannot create anything. A copy started without administrator rights (for example a development build) uses `%LOCALAPPDATA%\NaxStartMenu`. The elevated menu takes an existing layout over from there once, reading it only through a verified file handle so that a link swapped in at that moment is refused. An existing layout is never replaced by that old one. If the old file is locked at that moment, the menu says where it is.
 
 | What | File in the data folder |
 |---|---|

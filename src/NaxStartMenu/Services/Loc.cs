@@ -35,6 +35,12 @@ internal static class Loc
     public static string FolderMovedAsideNotTakenNotice => IsGerman
         ? "Der Datenordner des Menüs war für andere Benutzer änderbar und wurde beiseitegelegt. Die Anordnung darin wurde nicht übernommen, weil andere sie ändern konnten. Sie liegt unter {0}."
         : "The menu's data folder could be changed by other users and was moved aside. Its layout was not taken over, because others could change it. It is at {0}.";
+    public static string OldLayoutNotTakenNotice => IsGerman
+        ? "Die Anordnung einer älteren Version konnte nicht übernommen werden, weil die Datei gerade gesperrt war. Sie liegt unverändert unter {0}."
+        : "The layout of an older version could not be taken over, because its file was locked. It is still at {0}.";
+    public static string ChangesPausedAfterErrorNotice => IsGerman
+        ? "Nach wiederholten internen Fehlern werden Änderungen nicht gespeichert, bis das Menü wieder geöffnet wird. Dann wird die gespeicherte Anordnung neu geladen."
+        : "After repeated internal errors, changes are not saved until the menu is opened again. Then the saved layout is loaded again.";
     public static string RecoveredFromErrorNotice => IsGerman
         ? "Nach einem internen Fehler wurde die zuletzt gespeicherte Anordnung neu geladen. Die letzte Änderung ist möglicherweise verloren."
         : "After an internal error the last saved layout was loaded again. The last change may be lost.";

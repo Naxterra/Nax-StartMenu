@@ -37,6 +37,8 @@ internal static class NativeMethods
     public const int SwShowNoActivate = 4;
 
     public const int GwlExStyle = -20;
+    public const int GwlStyle = -16;
+    public const long WsCaption = 0x00C00000;
     public const int WsExToolWindow = 0x00000080;
     public const int WsExAppWindow = 0x00040000;
 

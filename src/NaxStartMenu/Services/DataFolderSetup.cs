@@ -64,33 +64,28 @@ internal static class DataFolderSetup
     }
 
     /// <summary>
-    /// Takes over the layout of builds before 0.1.1 from %LOCALAPPDATA% once. The "taken over" marker keeps a later start
-    /// from copying that old layout in again (when layout.json is missing, layout.json.bak is the newer copy to restore).
-    /// When the take-over fails (the old file locked by a sync tool, for example), a "pending" marker is written instead.
-    /// The menu then starts with a new layout, and the next start takes the old layout over in place of that new one; the
-    /// save keeps the replaced layout as layout.json.bak. That retry happens once only.
+    /// Takes over the layout of builds before 0.1.1 from %LOCALAPPDATA% when there is no layout yet. A layout that is
+    /// already there is never replaced by that old one: the menu may have been used for weeks since. The "taken over"
+    /// marker keeps a later start from copying the old layout in again (when layout.json is missing, layout.json.bak is
+    /// the newer copy to restore). When the take-over fails (the old file locked by a sync tool, for example), nothing is
+    /// marked, so a later start without a layout tries again, and the menu says where the old file is.
     /// </summary>
     private static void TakeOverLocalLayout(string folder)
     {
         string marker = Path.Combine(folder, "layout.local-taken-over");
-        string pending = Path.Combine(folder, "layout.local-pending");
         if (File.Exists(marker)) return;
-        bool wasPending = File.Exists(pending);
-        TakeOver result = !wasPending && File.Exists(Path.Combine(folder, "layout.json.bak"))
+        string localLayout = Path.Combine(LayoutStore.LocalDataDirectory, "layout.json");
+        TakeOver result = File.Exists(Path.Combine(folder, "layout.json.bak"))
             ? TakeOver.TargetKept
-            : MigrateLayout(folder, Path.Combine(LayoutStore.LocalDataDirectory, "layout.json"), wasPending ? Replace.Always : Replace.Never);
+            : MigrateLayout(folder, localLayout, Replace.Never);
+        if (result == TakeOver.Failed)
+        {
+            AddNotice(string.Format(Loc.OldLayoutNotTakenNotice, localLayout));
+            return;
+        }
         try
         {
-            // Retried once, at the very next start, so that only the layout of a single session can be replaced (and kept
-            // as layout.json.bak). If it fails again, the old file stays where it is and the menu keeps its layout.
-            if (result == TakeOver.Failed && !wasPending)
-            {
-                File.WriteAllText(pending, "");
-                return;
-            }
-            if (result == TakeOver.Failed) Log.Write("The old layout could not be taken over again and stays in its old folder.");
             File.WriteAllText(marker, "");
-            File.Delete(pending);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -98,9 +93,11 @@ internal static class DataFolderSetup
         }
     }
 
+    private static void AddNotice(string text) => Notice = Notice is null ? text : Notice + Environment.NewLine + text;
+
     private enum TakeOver { TakenOver, SourceMissing, Refused, TargetKept, Failed }
 
-    private enum Replace { Never, IfOlder, Always }
+    private enum Replace { Never, IfOlder }
 
     /// <summary>Something the user should know about the data folder, for the menu's notice; null when nothing happened.</summary>
     public static string? Notice { get; private set; }
@@ -119,13 +116,13 @@ internal static class DataFolderSetup
     }
 
     /// <summary>Copies the layout at <paramref name="source"/> into <paramref name="folder"/> and says how that went.</summary>
-    /// <param name="replace">Whether an existing layout is replaced: never, when it is older than the source, or always.</param>
+    /// <param name="replace">Whether an existing layout is replaced: never, or when it is older than the source.</param>
     /// <param name="accept">Optionally checks the owner and permissions of the opened source file.</param>
     private static TakeOver MigrateLayout(string folder, string source, Replace replace, Func<FileSecurity, bool>? accept = null)
     {
         string target = Path.Combine(folder, "layout.json");
         if (!File.Exists(source)) return TakeOver.SourceMissing;
-        if (File.Exists(target) && replace != Replace.Always && !(replace == Replace.IfOlder && File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(target)))
+        if (File.Exists(target) && !(replace == Replace.IfOlder && File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(target)))
             return TakeOver.TargetKept;
         try
         {
@@ -140,9 +137,10 @@ internal static class DataFolderSetup
             Log.Write($"Took over the layout from {source} into the protected data folder {folder}.");
             return TakeOver.TakenOver;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Includes a file locked by another program and permissions that cannot be read.
+            // A file locked by another program (IOException) or permissions that cannot be read (UnauthorizedAccessException,
+            // which PrivilegeNotHeldException derives from). Anything else is a programming error and is not hidden here.
             Log.Write($"Taking over the layout from {source} failed: {ex.Message}");
             return TakeOver.Failed;
         }

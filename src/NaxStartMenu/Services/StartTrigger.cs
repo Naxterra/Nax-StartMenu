@@ -392,9 +392,10 @@ internal sealed class StartTrigger : IDisposable
     }
 
     /// <summary>
-    /// True when the foreground window covers the whole monitor it is on, maximized or not. Used for Remote Desktop and
-    /// virtual machine windows, whose full-screen window may carry the maximized style; a merely maximized window of
-    /// theirs leaves the taskbar area free and so does not cover the monitor.
+    /// True when the foreground window covers the whole monitor it is on without a title bar, maximized style or not.
+    /// Used for Remote Desktop and virtual machine windows, whose full-screen window may carry the maximized style. A
+    /// merely maximized window of theirs keeps its title bar, so it does not count, also when an auto-hidden taskbar lets
+    /// its invisible borders reach past every edge of the monitor.
     /// </summary>
     private static bool ForegroundFillsItsMonitor()
     {
@@ -405,6 +406,8 @@ internal sealed class StartTrigger : IDisposable
     private static bool FillsMonitor(IntPtr foreground, IntPtr monitorHandle, bool countMaximized)
     {
         if ((!countMaximized && IsZoomed(foreground)) || !GetWindowRect(foreground, out Rect window)) return false;
+        // A full-screen window has no title bar; a normal or maximized one does.
+        if (((long)GetWindowLongPtr(foreground, GwlStyle) & WsCaption) == WsCaption) return false;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitorHandle, ref info)) return false;
         Rect monitor = info.Monitor;
