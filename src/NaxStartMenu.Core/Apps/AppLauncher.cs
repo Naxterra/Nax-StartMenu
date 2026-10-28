@@ -117,7 +117,9 @@ public static class AppLauncher
         {
             int end = appId.IndexOf('}');
             if (end < 0 || !Guid.TryParse(appId[..(end + 1)], out Guid folderId)) return null;
-            if (ShellNative.SHGetKnownFolderPath(folderId, 0, IntPtr.Zero, out IntPtr native) != 0) return null;
+            // KF_FLAG_DONT_VERIFY: only the path is wanted; checking that the folder exists could wait for a server when
+            // the known folder is redirected to a share.
+            if (ShellNative.SHGetKnownFolderPath(folderId, KnownFolderDontVerify, IntPtr.Zero, out IntPtr native) != 0) return null;
             string? folder = ShellNative.TakeString(native);
             if (folder is null) return null;
             path = folder + appId[(end + 1)..];
@@ -126,12 +128,18 @@ public static class AppLauncher
         return Path.IsPathFullyQualified(path) ? path : null;
     }
 
+    private const uint KnownFolderDontVerify = 0x4000;
+
+    // The files "run as administrator" and "open file location" are offered for: programs, scripts and consoles.
+    private static readonly HashSet<string> s_runnableExtensions = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".com", ".bat", ".cmd", ".msc" };
+
     /// <summary>
-    /// True for the id of a desktop program (a path to an .exe), judged from the id alone. It touches no disk, so the
-    /// UI thread can ask it for a menu even when the path lies on a server that does not answer.
+    /// True for the id of a desktop program, script or console (a path to such a file), judged from the id alone. It
+    /// touches no disk, so the UI thread can ask it for a menu even when the path lies on a server that does not answer.
+    /// The file may be gone; the commands then do nothing (open file location) or Windows reports it (run as admin).
     /// </summary>
     public static bool IsDesktopAppId(string appId) =>
-        ResolvePath(appId) is { } path && string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase);
+        ResolvePath(appId) is { } path && s_runnableExtensions.Contains(Path.GetExtension(path));
 
     public static bool CanRunAsAdministrator(string appId) => IsDesktopAppId(appId);
 

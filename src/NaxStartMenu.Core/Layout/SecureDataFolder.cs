@@ -89,30 +89,40 @@ public static class SecureDataFolder
     /// advance by another user, or a folder that was moved aside as untrusted) is left alone: its content could be swapped
     /// for a link to a system folder while it is deleted, and the elevated uninstaller would then delete files there.
     /// </remarks>
+    /// <remarks>
+    /// Any failure counts as "something was left" (false), never as an error that ends the helper step: the uninstaller
+    /// takes an unexpected exit code for "the app could not run" and then deletes the fallback folder itself, which must
+    /// not happen to layouts the user chose to keep.
+    /// </remarks>
     public static bool RemoveData(bool includeShared)
     {
-        bool complete = true;
-        if (Directory.Exists(FallbackRootPath) || IsDanglingLink(FallbackRootPath))
+        try
         {
-            // "Keep the layouts" also covers layouts in the fallback folder: they are moved to %ProgramData% first. When
-            // that is not possible, the fallback folder stays, and the uninstaller names it.
-            if (!includeShared && !KeepFallbackLayouts()) complete = false;
-            else complete &= IsTrusted(ProgramFolder) && RemoveTrustedTree(FallbackRootPath, IsTrusted);
-        }
-        if (includeShared && (Directory.Exists(RootPath) || IsDanglingLink(RootPath))) complete &= RemoveTrustedTree(RootPath, IsTrusted);
-        // Folders that were moved aside as untrusted are never entered (others could change them), so they are left to
-        // their owner; reporting them lets the uninstaller name them.
-        if (includeShared)
-        {
+            bool complete = true;
+            if (Directory.Exists(FallbackRootPath) || IsDanglingLink(FallbackRootPath))
+            {
+                // "Keep the layouts" also covers layouts in the fallback folder: they are moved to %ProgramData% first.
+                // When that is not possible, the fallback folder stays, and the uninstaller names it.
+                if (!includeShared && !KeepFallbackLayouts()) complete = false;
+                else complete &= IsTrusted(ProgramFolder) && RemoveTrustedTree(FallbackRootPath, IsTrusted);
+            }
+            if (includeShared && (Directory.Exists(RootPath) || IsDanglingLink(RootPath))) complete &= RemoveTrustedTree(RootPath, IsTrusted);
+            // Folders that were moved aside as untrusted are never entered (others could change them), so they are left
+            // to their owner; reporting them lets the uninstaller name them. Keeping the layouts can move one aside too.
             string parent = Path.GetDirectoryName(RootPath)!;
             if (Directory.EnumerateFileSystemEntries(parent, Path.GetFileName(RootPath) + ".untrusted-*").Any()) complete = false;
+            return complete;
         }
-        return complete;
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>
-    /// Copies each user's layout from the fallback folder into that user's protected %ProgramData% folder: as layout.json
-    /// when there is none yet, otherwise as a dated copy next to it. Returns false when a layout could not be kept.
+    /// Copies each user's layout from the fallback folder into that user's protected %ProgramData% folder. The newer of
+    /// the two becomes layout.json, as everywhere else, and the other one is kept next to it as a dated copy. Returns
+    /// false when a layout could not be kept.
     /// </summary>
     private static bool KeepFallbackLayouts()
     {
@@ -127,7 +137,20 @@ public static class SecureDataFolder
                 if (!IsTrusted(userFolder)) return false;
                 string target = PrepareUnder(RootPath, new SecurityIdentifier(Path.GetFileName(userFolder)));
                 string layout = Path.Combine(target, "layout.json");
-                File.Copy(source, File.Exists(layout) ? Path.Combine(target, $"layout.before-uninstall-{DateTime.Now:yyyyMMdd-HHmmss}.json") : layout, overwrite: false);
+                string dated = Path.Combine(target, $"layout.before-uninstall-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                if (!File.Exists(layout))
+                {
+                    File.Copy(source, layout);
+                }
+                else if (File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(layout))
+                {
+                    File.Copy(layout, dated);
+                    File.Copy(source, layout, overwrite: true);
+                }
+                else
+                {
+                    File.Copy(source, dated);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {

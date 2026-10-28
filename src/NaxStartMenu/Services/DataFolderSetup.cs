@@ -80,7 +80,7 @@ internal static class DataFolderSetup
             : MigrateLayout(folder, localLayout, Replace.Never);
         if (result == TakeOver.Failed)
         {
-            AddNotice(string.Format(Loc.OldLayoutNotTakenNotice, localLayout));
+            AddNotice(string.Format(Loc.OldLayoutNotTakenNotice, localLayout, s_lastTakeOverError));
             return;
         }
         try
@@ -94,6 +94,8 @@ internal static class DataFolderSetup
     }
 
     private static void AddNotice(string text) => Notice = Notice is null ? text : Notice + Environment.NewLine + text;
+
+    private static string? s_lastTakeOverError;
 
     private enum TakeOver { TakenOver, SourceMissing, Refused, TargetKept, Failed }
 
@@ -142,6 +144,7 @@ internal static class DataFolderSetup
             // A file locked by another program (IOException) or permissions that cannot be read (UnauthorizedAccessException,
             // which PrivilegeNotHeldException derives from). Anything else is a programming error and is not hidden here.
             Log.Write($"Taking over the layout from {source} failed: {ex.Message}");
+            s_lastTakeOverError = ex.Message; // Windows' own reason (locked, access denied, disk full), shown in the notice
             return TakeOver.Failed;
         }
     }

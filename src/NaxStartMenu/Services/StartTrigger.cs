@@ -414,8 +414,10 @@ internal sealed class StartTrigger : IDisposable
     private static bool FillsMonitor(IntPtr foreground, IntPtr monitorHandle, bool countMaximized)
     {
         if ((!countMaximized && IsZoomed(foreground)) || !GetWindowRect(foreground, out Rect window)) return false;
-        // A full-screen window has no title bar; a normal or maximized one does.
-        if (((long)GetWindowLongPtr(foreground, GwlStyle) & WsCaption) == WsCaption) return false;
+        // For Remote Desktop and VM windows (countMaximized) full screen also means no title bar, which a maximized one
+        // keeps. For Start button clicks it is not required: some full-screen apps keep the title bar style, and a click
+        // there must still go to them.
+        if (countMaximized && ((long)GetWindowLongPtr(foreground, GwlStyle) & WsCaption) == WsCaption) return false;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitorHandle, ref info)) return false;
         Rect monitor = info.Monitor;
