@@ -69,6 +69,7 @@ internal sealed class StartButtonLocator : IDisposable
                 }
                 foreach (IntPtr gone in cached.Keys.Where(window => !IsWindow(window)).ToList()) cached.Remove(gone);
                 _buttons = [.. found];
+                FullScreenAppRunning = IsFullScreenAppRunning();
             }
             catch (Exception ex) when (ex is COMException or InvalidCastException)
             {
@@ -90,6 +91,24 @@ internal sealed class StartButtonLocator : IDisposable
         }
         while (!_stop.Wait(s_interval));
     }
+
+    /// <summary>
+    /// Whether Windows itself considers a full-screen app running (a game, a video, a presentation), refreshed with the
+    /// button rectangles. The mouse hook reads it instead of asking, because the call may wait for the shell.
+    /// </summary>
+    public bool FullScreenAppRunning { get => _fullScreen; private set => _fullScreen = value; }
+
+    private volatile bool _fullScreen;
+
+    private static bool IsFullScreenAppRunning() =>
+        SHQueryUserNotificationState(out int state) == 0 && state is QunsBusy or QunsRunningD3DFullScreen or QunsPresentationMode;
+
+    private const int QunsBusy = 2;
+    private const int QunsRunningD3DFullScreen = 3;
+    private const int QunsPresentationMode = 4;
+
+    [DllImport("shell32.dll")]
+    private static extern int SHQueryUserNotificationState(out int state);
 
     /// <summary>Whether the window at the button's center belongs to this taskbar (not a window covering it).</summary>
     private static bool IsTaskbarOnTop(IntPtr taskbar, Rect button)

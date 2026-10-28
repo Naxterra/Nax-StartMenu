@@ -137,19 +137,21 @@ public static class SecureDataFolder
                 if (!IsTrusted(userFolder)) return false;
                 string target = PrepareUnder(RootPath, new SecurityIdentifier(Path.GetFileName(userFolder)));
                 string layout = Path.Combine(target, "layout.json");
-                string dated = Path.Combine(target, $"layout.before-uninstall-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-                if (!File.Exists(layout))
+                // A unique name, so a second run in the same second cannot collide with the first one's copy.
+                string dated = Path.Combine(target, $"layout.before-uninstall-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}.json");
+                // The source is first copied completely to a temporary file next to the target and only then swapped in,
+                // so an interrupted copy can never leave a half-written layout.json.
+                string temp = Path.Combine(target, $"layout.uninstall-{Guid.NewGuid():N}.tmp");
+                File.Copy(source, temp);
+                try
                 {
-                    File.Copy(source, layout);
+                    if (!File.Exists(layout)) File.Move(temp, layout);
+                    else if (File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(layout)) File.Replace(temp, layout, dated, ignoreMetadataErrors: true);
+                    else File.Move(temp, dated);
                 }
-                else if (File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(layout))
+                finally
                 {
-                    File.Copy(layout, dated);
-                    File.Copy(source, layout, overwrite: true);
-                }
-                else
-                {
-                    File.Copy(source, dated);
+                    if (File.Exists(temp)) File.Delete(temp);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

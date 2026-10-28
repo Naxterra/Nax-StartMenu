@@ -36,8 +36,12 @@ internal static class Loc
         ? "Der Datenordner des Menüs war für andere Benutzer änderbar und wurde beiseitegelegt. Die Anordnung darin wurde nicht übernommen, weil andere sie ändern konnten. Sie liegt unter {0}."
         : "The menu's data folder could be changed by other users and was moved aside. Its layout was not taken over, because others could change it. It is at {0}.";
     public static string OldLayoutNotTakenNotice => IsGerman
-        ? "Die Anordnung einer älteren Version konnte nicht übernommen werden ({1}). Sie liegt unverändert unter {0}."
-        : "The layout of an older version could not be taken over ({1}). It is still at {0}.";
+        ? "Die Anordnung einer älteren Version konnte nicht übernommen werden, weil {1}. Sie liegt unverändert unter {0}."
+        : "The layout of an older version could not be taken over, because {1}. It is still at {0}.";
+    public static string ReasonLocked => IsGerman ? "die Datei gerade von einem anderen Programm benutzt wurde" : "another program was using the file";
+    public static string ReasonNoAccess => IsGerman ? "der Zugriff auf die Datei verweigert wurde" : "access to the file was denied";
+    public static string ReasonDiskFull => IsGerman ? "der Datenträger voll ist" : "the disk is full";
+    public static string ReasonOther => IsGerman ? "sie nicht gelesen oder gespeichert werden konnte" : "it could not be read or saved";
     public static string ChangesPausedAfterErrorNotice => IsGerman
         ? "Nach wiederholten internen Fehlern werden Änderungen nicht gespeichert, bis das Menü wieder geöffnet wird. Dann wird die gespeicherte Anordnung neu geladen."
         : "After repeated internal errors, changes are not saved until the menu is opened again. Then the saved layout is loaded again.";

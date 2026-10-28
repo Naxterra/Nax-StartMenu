@@ -369,7 +369,7 @@ internal sealed class StartTrigger : IDisposable
     /// away or a full-screen window can cover it, so the click must also land on a visible taskbar that no full-screen
     /// window covers. Only window-manager reads are used here (no messages are sent), so the hook never waits.
     /// </summary>
-    private static bool IsOnVisibleTaskbar(Point point)
+    private bool IsOnVisibleTaskbar(Point point)
     {
         // The primary taskbar and each secondary one are looked up on their own, independent of their order on screen
         // (a clicked secondary taskbar moves above the primary one).
@@ -382,9 +382,11 @@ internal sealed class StartTrigger : IDisposable
         return false;
     }
 
-    private static bool IsOnTaskbar(IntPtr taskbar, Point point) =>
+    // A window only covers the taskbar as a full-screen app when Windows also reports one running: a normal window sized
+    // to the whole screen (with an auto-hidden taskbar, its invisible borders reach past every edge) leaves Start usable.
+    private bool IsOnTaskbar(IntPtr taskbar, Point point) =>
         taskbar != IntPtr.Zero && IsWindowVisible(taskbar) && GetWindowRect(taskbar, out Rect rect) && rect.Contains(point)
-        && !ForegroundFillsMonitorOf(taskbar);
+        && !(_startButtons.FullScreenAppRunning && ForegroundFillsMonitorOf(taskbar));
 
     /// <summary>
     /// True when the foreground window fills the whole monitor of <paramref name="reference"/> as a full-screen window does

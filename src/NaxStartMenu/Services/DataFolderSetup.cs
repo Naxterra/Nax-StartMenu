@@ -144,7 +144,12 @@ internal static class DataFolderSetup
             // A file locked by another program (IOException) or permissions that cannot be read (UnauthorizedAccessException,
             // which PrivilegeNotHeldException derives from). Anything else is a programming error and is not hidden here.
             Log.Write($"Taking over the layout from {source} failed: {ex.Message}");
-            s_lastTakeOverError = ex.Message; // Windows' own reason (locked, access denied, disk full), shown in the notice
+            // The notice gives the reason in the menu's own language; Windows' message (in the system language, with the
+            // path) stays in the log.
+            s_lastTakeOverError = ex is UnauthorizedAccessException ? Loc.ReasonNoAccess
+                : (ex.HResult & 0xFFFF) is 32 or 33 ? Loc.ReasonLocked // sharing or lock violation
+                : (ex.HResult & 0xFFFF) is 112 or 39 ? Loc.ReasonDiskFull // disk full
+                : Loc.ReasonOther;
             return TakeOver.Failed;
         }
     }

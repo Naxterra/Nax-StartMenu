@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- A click on the Start button is no longer lost next to a normal window that is sized to the whole screen while the taskbar hides itself. A window now only counts as covering the taskbar when Windows also reports a full-screen app (a game, a video or a presentation).
+- When uninstalling keeps the layouts, the layout that moves to `%ProgramData%` is copied completely first and then swapped in, so an interrupted uninstall cannot leave a half-written layout, and a second run in the same second no longer fails on the name of the dated copy.
+- The notice about an older layout that could not be taken over now gives the reason in the menu's language (file in use, access denied, disk full) instead of Windows' message with the full path.
+
 ## 0.1.2
 
 - The sign-in task now starts the menu through `Nax-StartMenu-Launcher.exe`, a native program that builds the menu's environment from an allow-list: the Windows folders, `ComSpec`, `PATHEXT` and `PATH` come from Windows itself, a few harmless user values are kept, and everything else is dropped, including the .NET runtime settings (profilers, startup hooks, `DOTNET_ROOT` and similar) and a changed `SystemRoot` or `windir`, from which Windows builds the paths of system DLLs. Before, any program running with normal rights could make the elevated menu load its own code at the next sign-in by setting a user environment variable. Setup's helper steps run through the launcher as well, and the menu itself no longer supports startup hooks.
