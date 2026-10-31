@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- The release now includes THIRD-PARTY-NOTICES.txt with the license texts of the bundled third-party components.
+
 ## 0.1.4
 
 - The license changed to the Nax Source-Available License 1.0. You may still install and use the app. Modifying, redistributing or selling it needs written permission.
