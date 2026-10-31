@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- The license changed to the Nax Source-Available License 1.0. You may still install and use the app. Modifying, redistributing or selling it needs written permission.
+
 ## 0.1.3
 
 - A window now only counts as covering the taskbar for Start button clicks when Windows itself also reports a full-screen app (a game, a video or a presentation). This is meant to keep a click on the Start button from being lost next to a normal window that is sized to the whole screen while the taskbar hides itself; it depends on Windows' own judgment and was not tested with an auto-hidden taskbar.
