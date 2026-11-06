@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.UI.Xaml.Media;
+using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Services;
 
 namespace NaxStartMenu.Views;
 
@@ -12,7 +14,10 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
     public string Name
     {
         get => field;
-        set => Set(ref field, value);
+        set
+        {
+            if (Set(ref field, value)) OnPropertyChanged(nameof(Description));
+        }
     } = name;
 
     public ImageSource? Icon
@@ -27,13 +32,19 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
         get => field;
         set
         {
-            if (Set(ref field, value)) OnPropertyChanged(nameof(TileOpacity));
+            if (Set(ref field, value))
+            {
+                OnPropertyChanged(nameof(TileOpacity));
+                OnPropertyChanged(nameof(Description));
+            }
         }
     }
 
     public double TileOpacity => IsMissing ? 0.45 : 1.0;
 
-    public bool IconRequested { get; set; }
+    public string Description => IsMissing ? $"{Name} ({Loc.MissingApp})" : Name;
+
+    public IconLoadState IconLoad { get; } = new();
 
     /// <summary>The tile background: a gradient in the icon's color, or the neutral tile brush for gray icons.</summary>
     public Brush? TileBackground

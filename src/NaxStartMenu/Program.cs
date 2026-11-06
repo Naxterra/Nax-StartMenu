@@ -36,9 +36,27 @@ public static class Program
 
     private static Mutex? s_singleInstance;
 
+    /// <summary>A debug-only UI instance with temporary data and no global hooks or installed-instance IPC.</summary>
+    internal static bool IsUiTest { get; private set; }
+
     [STAThread]
     private static int Main(string[] args)
     {
+#if DEBUG
+        IsUiTest = args.Contains("--ui-test");
+        if (IsUiTest)
+        {
+            if (AppLauncher.IsElevated) return 5;
+            LayoutStore.UseDataDirectory(Path.Combine(Path.GetTempPath(), "NaxStartMenu-ui-" + Guid.NewGuid().ToString("N")));
+            int fixture = Array.IndexOf(args, "--ui-test-layout");
+            if (fixture >= 0)
+            {
+                if (fixture + 1 >= args.Length) return 2;
+                Directory.CreateDirectory(LayoutStore.DataDirectory);
+                File.Copy(args[fixture + 1], Path.Combine(LayoutStore.DataDirectory, "layout.json"));
+            }
+        }
+#endif
         // Run before the data folder is prepared, so removing it never creates it first. It writes nothing, also no log.
         if (args.Contains(RemoveDataArgument))
         {
@@ -61,7 +79,7 @@ public static class Program
             return StartupTask.Unregister();
         }
 
-        if (!TryAcquireSingleInstance())
+        if (!IsUiTest && !TryAcquireSingleInstance())
         {
             // Already running: "--exit" stops it, anything else opens the menu there.
             return SignalWhenReady(args.Contains(ExitArgument) ? ExitEventName : ShowEventName) ? 0 : 1;
@@ -69,7 +87,7 @@ public static class Program
         if (args.Contains(ExitArgument)) return 0;
 
         // A shortcut or Explorer started the installed copy without rights: hand over to the elevated task instead.
-        if (!AppLauncher.IsElevated && !args.Contains(NoElevateArgument) && IsInstalledCopy() && StartupTask.IsRegistered())
+        if (!IsUiTest && !AppLauncher.IsElevated && !args.Contains(NoElevateArgument) && IsInstalledCopy() && StartupTask.IsRegistered())
         {
             ReleaseSingleInstance();
             using EventWaitHandle ready = CreateSharedEvent(ReadyEventName, manualReset: true);
@@ -92,7 +110,7 @@ public static class Program
             {
                 var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
                 SynchronizationContext.SetSynchronizationContext(context);
-                new App(showOnStart: args.Contains(ShowArgument));
+                new App(showOnStart: IsUiTest || args.Contains(ShowArgument));
             });
             return 0;
         }

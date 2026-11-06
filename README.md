@@ -33,6 +33,12 @@ The tests run with `dotnet run --project tests\NaxStartMenu.Core.Tests`. They co
 
 Command line: `Nax-StartMenu.exe --show` toggles the menu, and `--exit` stops the running instance.
 
+Keyboard search: Down focuses the selected result, Up from the first search result returns to the search box, and Ctrl+F focuses and selects the search query. Pasted queries can separate words with spaces, tabs or line breaks. On narrow screens the tile area can scroll horizontally to keep every group reachable.
+
+Pinned tiles support Tab and arrow navigation, Enter or Space to launch, and Shift+F10 or the Menu key for their context menu. Failed icon loads can retry after thirty seconds on the next open or catalog refresh, without reloading successful icons.
+
+For isolated UI checks, run a **Debug** build with `--ui-test`. It opens an unelevated window alongside the installed menu, uses a new `%TEMP%\NaxStartMenu-ui-<id>` data folder and installs no keyboard or mouse hooks. It stays visible on deactivation so desktop automation can inspect it. An optional `--ui-test-layout <path>` copies a fixture into that temporary folder without changing the source file. It does not signal or stop the installed instance. Close it through its own Exit context-menu command. These switches are unavailable in Release builds.
+
 ## Data
 
 The installed (elevated) menu keeps its data in `%ProgramData%\NaxStartMenu\<user SID>`. That folder belongs to Administrators, and the user may only read it, so no normal-rights program can redirect the elevated menu's writes. If that folder cannot be secured (for example because another user created it first and keeps it open), the menu uses `UserData\<user SID>` inside its program folder, where normal users cannot create anything. A copy started without administrator rights (for example a development build) uses `%LOCALAPPDATA%\NaxStartMenu`. The elevated menu takes an existing layout over from there once, reading it only through a verified file handle so that a link swapped in at that moment is refused. An existing layout is never replaced by that old one. If the old file is locked at that moment, the menu says where it is.

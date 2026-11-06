@@ -96,6 +96,9 @@ public sealed partial class MenuWindow
 
     private void RenderGroups()
     {
+        var focused = _groupViews.SelectMany(view => view.TileElements.OfType<Button>()
+            .Select((tile, index) => (GroupId: view.Group.Id, Index: index, Tile: tile)))
+            .FirstOrDefault(entry => entry.Tile.FocusState == FocusState.Keyboard);
         _layout.EnsureColumns();
         _groupViews.Clear();
         _columnViews.Clear();
@@ -131,6 +134,20 @@ public sealed partial class MenuWindow
             _columnViews.Add(column);
         }
         if (_visible && _lastTrigger is { } trigger) PositionFor(trigger); // a column may have grown or shrunk
+        if (_visible && focused.Tile is not null) FocusTile(focused.GroupId, ((AppItem)focused.Tile.Tag).Id, focused.Index);
+    }
+
+    private void FocusTile(string groupId, string appId, int fallbackIndex)
+    {
+        List<FrameworkElement>? tiles = _groupViews.FirstOrDefault(view => view.Group.Id == groupId)?.TileElements;
+        FrameworkElement? target = tiles?.FirstOrDefault(tile => tile.Tag is AppItem app && StartLayout.SameApp(app.Id, appId))
+            ?? (tiles is { Count: > 0 } ? tiles[Math.Clamp(fallbackIndex, 0, tiles.Count - 1)] : null);
+        if (target is Control control)
+        {
+            control.Focus(FocusState.Keyboard);
+            control.StartBringIntoView();
+        }
+        else SearchBox.Focus(FocusState.Keyboard);
     }
 
     private GroupView BuildGroup(TileGroup group, int column)
@@ -210,25 +227,35 @@ public sealed partial class MenuWindow
 
     private FrameworkElement CreateTile(AppItem item, TileGroup group, int index)
     {
-        Grid tile = CreateTileVisual(item, ThemeBrush("TileBrush"));
-        ToolTipService.SetToolTip(tile, item.IsMissing ? $"{item.Name} ({Loc.MissingApp})" : item.Name);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, item.Name);
+        Grid visual = CreateTileVisual(item, ThemeBrush("TileBrush"));
+        visual.SetBinding(UIElement.OpacityProperty, new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.TileOpacity)) });
+        var tile = new Button
+        {
+            Width = TileSize,
+            Height = TileSize,
+            Content = visual,
+            Tag = item,
+            Style = (Style)Root.Resources["TileButtonStyle"],
+            ContextFlyout = CreateAppFlyout(item, group),
+        };
+        var tooltip = new ToolTip();
+        tooltip.SetBinding(ContentControl.ContentProperty, new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.Description)) });
+        ToolTipService.SetToolTip(tile, tooltip);
+        tile.SetBinding(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty,
+            new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.Name)) });
+        tile.SetBinding(Microsoft.UI.Xaml.Automation.AutomationProperties.HelpTextProperty,
+            new Binding { Source = item, Path = new PropertyPath(nameof(AppItem.Description)) });
 
-        tile.PointerPressed += (_, e) =>
+        // Buttons handle their own presses. Listen to handled events so pointer dragging still starts normally.
+        tile.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             Point offset = e.GetCurrentPoint(tile).Position;
             BeginPending(e, new TileDrag(item.Id, new TileSource(group.Id, index)), offset, () => CreateTileVisual(item, ThemeBrush("TileHoverBrush")));
-        };
-        tile.Tapped += (_, e) =>
+        }), handledEventsToo: true);
+        tile.Click += (_, _) =>
         {
-            e.Handled = true;
-            if (_suppressTap) return;
+            if (_suppressTap || _drag is not null) return;
             Launch(item, asAdministrator: IsCtrlShiftDown());
-        };
-        tile.RightTapped += (_, e) =>
-        {
-            CreateAppFlyout(item, group, index).ShowAt(tile, new FlyoutShowOptions { Position = e.GetPosition(tile) });
-            e.Handled = true;
         };
         return tile;
     }
@@ -263,8 +290,7 @@ public sealed partial class MenuWindow
                 continue;
             }
             tile.Visibility = Visibility.Visible;
-            double missing = tile.Tag is AppItem { IsMissing: true } ? 0.45 : 1.0;
-            tile.Opacity = (isSource ? DimmedSourceOpacity : 1.0) * missing;
+            tile.Opacity = isSource ? DimmedSourceOpacity : 1.0;
             order.Add(tile);
         }
 
@@ -321,9 +347,9 @@ public sealed partial class MenuWindow
     {
         Root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnDragPointerMoved), handledEventsToo: true);
         Root.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnDragPointerReleased), handledEventsToo: true);
-        Root.PointerCaptureLost += (_, _) =>
+        Root.PointerCaptureLost += (_, e) =>
         {
-            if (_drag is not null) CancelDrag();
+            if (ReferenceEquals(e.OriginalSource, Root) && _drag is not null) CancelDrag();
         };
         // List rows handle their own presses (selection), so listen to handled presses too.
         AppList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>

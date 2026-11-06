@@ -7,6 +7,85 @@ internal static class RegressionTests
 {
     public static void AddTo(List<(string File, string Name, string Scenario, Action Body)> tests)
     {
+        tests.Add(("RegressionTests.cs", "search_up_visits_each_result_before_returning_to_query", "Up from a later search result visits every earlier match, including the first, before returning focus to the query.", () =>
+        {
+            int selected = 2;
+            selected = SearchResultNavigation.PreviousIndex(selected, 3);
+            Check(selected == 1, "Up from the third result must select the second.");
+            selected = SearchResultNavigation.PreviousIndex(selected, 3);
+            Check(selected == 0, "Up from the second result must keep focus on the first result.");
+            selected = SearchResultNavigation.PreviousIndex(selected, 3);
+            Check(selected == -1, "Only Up from the first result returns focus to the query.");
+            Check(SearchResultNavigation.PreviousIndex(0, 1) == -1, "A single result must also allow returning to search.");
+        }));
+        tests.Add(("RegressionTests.cs", "search_up_with_stale_or_empty_selection_returns_to_query", "When results disappear or the selection is cleared, Up returns to search without selecting an invalid result.", () =>
+        {
+            Check(SearchResultNavigation.PreviousIndex(-1, 3) == -1, "An unselected list must return to search.");
+            Check(SearchResultNavigation.PreviousIndex(2, 1) == -1, "A selection left over from a longer result list must be ignored.");
+            Check(SearchResultNavigation.PreviousIndex(0, 0) == -1, "An empty result list has no previous result.");
+        }));
+        tests.Add(("RegressionTests.cs", "group_unpin_keeps_matching_tiles_in_other_groups", "Unpinning after a group is sorted removes the chosen app only from that group, preserving its neighbor and a matching pin elsewhere.", () =>
+        {
+            StartLayout layout = Layout("First", "B", "A", "C");
+            TileGroup first = layout.AllGroups.Single();
+            TileGroup second = layout.AddGroup(1, 0, "Second");
+            second.Tiles.AddRange(["b", "other"]);
+            layout.SortGroup(first.Id, id => id, System.Globalization.CultureInfo.InvariantCulture);
+            layout.RemoveTile(first.Id, "b");
+            Check(first.Tiles.SequenceEqual(["A", "C"]), "Identity-based unpin must follow B after sorting and preserve its neighbors.");
+            Check(second.Tiles.SequenceEqual(["b", "other"]), "Unpinning within a group must preserve the same app pinned elsewhere.");
+        }));
+        tests.Add(("RegressionTests.cs", "valid_group_names_do_not_trigger_damage_recovery", "Empty and Unicode group names round-trip unchanged without creating a damaged-file backup.", () => WithLayoutFile(path =>
+        {
+            foreach (string name in new[] { "", "Büro 🎮" })
+            {
+                var store = new LayoutStore(path);
+                store.Save(Layout(name, "keep"));
+                LayoutLoadResult loaded = store.Load();
+                Check(loaded.Status == LayoutLoadStatus.Loaded && loaded.BackupPath is null, "A valid name must not trigger repair.");
+                Check(loaded.Layout!.AllGroups.Single().Name == name, "The name must survive unchanged.");
+                Check(!Directory.GetFiles(Path.GetDirectoryName(path)!, "layout.json.bad*").Any(), "Valid names must not create damaged-file copies.");
+            }
+        })));
+        tests.Add(("RegressionTests.cs", "failed_icon_load_retries_after_backoff_and_success_stays_cached", "A transient shell failure can recover after thirty seconds, without duplicate in-flight requests or repeatedly loading a successful icon.", () =>
+        {
+            var state = new IconLoadState();
+            DateTime now = new(2026, 11, 5, 12, 0, 0, DateTimeKind.Utc);
+            Check(state.TryBegin(now), "The initial icon request must start.");
+            Check(!state.TryBegin(now.AddSeconds(60)), "A still-pending request must not be duplicated, even after the retry delay.");
+            state.Complete(false, now.AddSeconds(60));
+            Check(!state.TryBegin(now.AddSeconds(89)), "A failed icon must not hammer the shell while the menu is reopened.");
+            Check(state.TryBegin(now.AddSeconds(90)), "The first failed request must be eligible to retry.");
+            state.Complete(false, now.AddSeconds(90));
+            Check(!state.TryBegin(now.AddSeconds(119)), "A repeated failure needs another full backoff.");
+            Check(state.TryBegin(now.AddSeconds(120)), "Repeated failures must not permanently suppress retries.");
+            state.Complete(true, now.AddSeconds(120));
+            Check(!state.TryBegin(now.AddDays(1)), "A successful icon must remain cached.");
+        }));
+        tests.Add(("RegressionTests.cs", "unpin_from_open_menu_follows_app_after_tiles_shift", "Unpinning from an open context menu removes the chosen app after an earlier tile disappears, without removing its neighbor.", () =>
+        {
+            StartLayout layout = Layout("Apps", "A", "B", "C");
+            string groupId = layout.AllGroups.Single().Id;
+            layout.Unpin("A"); // a catalog cleanup while B's context menu is open
+            layout.RemoveTile(groupId, "b");
+            Check(string.Join(',', layout.AllGroups.Single().Tiles) == "C", "B must be removed by identity, leaving C untouched.");
+            layout.RemoveGroup(groupId);
+            layout.RemoveTile(groupId, "B"); // a stale action after the layout was replaced is harmless
+            Check(!layout.AllGroups.Any(), "A stale unpin must not recreate or change groups.");
+        }));
+        tests.Add(("RegressionTests.cs", "wrongly_typed_group_name_is_repaired_and_original_preserved", "A non-text group name is repaired, its tiles survive, and the exact original file is preserved before saving.", () => WithLayoutFile(path =>
+        {
+            foreach (string name in new[] { "42", "true", "null", "{}", "[]" })
+            {
+                string original = "{\"Columns\":[{\"Groups\":[{\"Id\":\"apps\",\"Name\":" + name + ",\"Tiles\":[\"keep\"]}]}]}";
+                File.WriteAllText(path, original);
+                LayoutLoadResult result = new LayoutStore(path).Load();
+                Check(result.Status == LayoutLoadStatus.Repaired, $"A name of {name} must be repaired, got {result.Status}.");
+                Check(result.Layout!.FindGroup("apps") is { Name: "" } group && group.Tiles.Single() == "keep", "The group and its tile must survive.");
+                Check(File.ReadAllText(result.BackupPath!) == original, "The unmodified original must be preserved.");
+                Check(new LayoutStore(path).Load().Status == LayoutLoadStatus.Loaded, "The repaired layout must load cleanly.");
+            }
+        })));
         tests.Add(("RegressionTests.cs", "duplicate_list_pin_lands_in_displayed_cell", "Dragging an already pinned app from the list puts it in the cell its placeholder showed.", () =>
         {
             StartLayout layout = StartLayout.CreateEmpty("Apps");

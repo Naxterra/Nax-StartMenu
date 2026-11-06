@@ -53,6 +53,12 @@ public partial class App : Application
         _window = new MenuWindow();
         _window.ExitRequested += Shutdown;
 
+        if (Program.IsUiTest)
+        {
+            _window.Toggle(new TriggerEvent(TriggerSource.Command, null, Stopwatch.GetTimestamp()));
+            return;
+        }
+
         _trigger = new StartTrigger();
         _trigger.Triggered += trigger => dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.Toggle(trigger));
         _trigger.OutsideClick += point => dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.OnOutsideClick(point));

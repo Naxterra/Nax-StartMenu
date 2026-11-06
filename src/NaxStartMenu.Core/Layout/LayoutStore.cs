@@ -222,8 +222,9 @@ public sealed class LayoutStore(string path)
                     repaired = true;
                     continue;
                 }
-                var group = new TileGroup { Name = TextOf(groupObject["Name"]) ?? "" };
-                if (groupObject["Name"] is not JsonValue) repaired = true;
+                string? name = TextOf(groupObject["Name"]);
+                var group = new TileGroup { Name = name ?? "" };
+                if (name is null) repaired = true;
                 string? id = TextOf(groupObject["Id"]);
                 if (string.IsNullOrWhiteSpace(id) || !ids.Add(id))
                 {

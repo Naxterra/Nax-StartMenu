@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using NaxStartMenu.Core.Apps;
+using NaxStartMenu.Core.Input;
 using NaxStartMenu.Core.Layout;
 using NaxStartMenu.Services;
 using Windows.Graphics;
@@ -105,7 +106,7 @@ public sealed partial class MenuWindow : Window
         presenter.SetBorderAndTitleBar(true, false);
         AppWindow.SetPresenter(presenter);
 #if DEBUG
-        bool automationWindow = Environment.GetEnvironmentVariable("NAXSTART_UI_TEST") == "1";
+        bool automationWindow = Program.IsUiTest || Environment.GetEnvironmentVariable("NAXSTART_UI_TEST") == "1";
 #else
         const bool automationWindow = false;
 #endif
@@ -129,7 +130,7 @@ public sealed partial class MenuWindow : Window
         Root.ActualThemeChanged += (_, _) =>
         {
             UpdateGlow();
-            if (_drag is null && _renaming is null) RenderGroups();
+            if (_drag is null && _pending is null && _renaming is null) RenderGroups();
         };
     }
 
@@ -193,6 +194,7 @@ public sealed partial class MenuWindow : Window
         CompositionTarget.Rendering += firstFrame;
 
         if (DateTime.UtcNow - _catalogLoadedAt > s_catalogMaxAge) RefreshCatalog();
+        RequestIcons();
     }
 
     private void HideMenu()
@@ -207,12 +209,12 @@ public sealed partial class MenuWindow : Window
         SearchBox.Text = "";
         CloseFolders();
         if (_allRows.Count > 0) AppList.ScrollIntoView(_allRows[0]);
-        GroupScroll.ChangeView(null, 0, null, disableAnimation: true);
+        GroupScroll.ChangeView(0, 0, null, disableAnimation: true);
     }
 
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
-        if (args.WindowActivationState == WindowActivationState.Deactivated && _visible) HideMenu();
+        if (!Program.IsUiTest && args.WindowActivationState == WindowActivationState.Deactivated && _visible) HideMenu();
     }
 
     /// <summary>A click outside the menu (seen by the mouse hook) closes it, even if Windows never gave it the focus.</summary>
@@ -266,6 +268,7 @@ public sealed partial class MenuWindow : Window
         bool taskbarAtTop = work.Top > info.Monitor.Top;
         int y = taskbarAtTop ? work.Top + margin : work.Bottom - height - margin;
         AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        if (_visible && GetWindowRect(_hwnd, out Rect bounds)) BoundsChanged?.Invoke(bounds);
     }
 
     /// <summary>Height the tallest group column needs, so the pinned area normally fits without scrolling.</summary>
@@ -546,13 +549,12 @@ public sealed partial class MenuWindow : Window
         _checkedPins = new HashSet<string>(checkedPins, StringComparer.OrdinalIgnoreCase);
         _otherPins = otherPins;
         List<AppEntry> sorted = AppSorting.Sort(apps, _culture);
-        RemoveUninstalledPins(sorted);
-        if (sorted.SequenceEqual(_catalogSnapshot)) return;
+        bool changed = !sorted.SequenceEqual(_catalogSnapshot);
         _catalogSnapshot = sorted;
         _sortedApps = sorted.Where(app => app.ShowInAppList).ToList();
-        Log.Write($"The app list contains {_sortedApps.Count} applications. {sorted.Count - _sortedApps.Count} other shell entries are hidden.");
-        // Pinned icons first: every new list row below queues its own icon as it is created.
-        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) RequestIcon(GetItem(id), urgent: true);
+
+        // A newly imported pin can refer to a hidden shell entry in an otherwise unchanged catalog.
+        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles)) GetItem(id);
 
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (AppEntry app in sorted)
@@ -565,8 +567,13 @@ public sealed partial class MenuWindow : Window
         }
         foreach (AppItem item in _items.Values)
         {
-            if (!present.Contains(item.Id)) item.IsMissing = true;
+            item.IsMissing = !present.Contains(item.Id) && !IsOtherPin(item.Id);
         }
+
+        RemoveUninstalledPins(sorted);
+        RequestIcons(); // Retry failed icons even when the catalog itself did not change.
+        if (!changed) return;
+        Log.Write($"The app list contains {_sortedApps.Count} applications. {sorted.Count - _sortedApps.Count} other shell entries are hidden.");
 
         // Apps in a Start Menu folder of their program show under one folder row, sorted in with the other apps.
         var topRows = new List<(string Name, object Row)>();
@@ -588,9 +595,14 @@ public sealed partial class MenuWindow : Window
             _allRows.Add(row);
         }
         ApplySearch();
-        if (_drag is null && _renaming is null) RenderGroups(); // names update through bindings; a drag or rename must keep its elements
+        if (_drag is null && _pending is null && _renaming is null) RenderGroups(); // keep elements involved in a press, drag or rename
+    }
 
-        foreach (AppEntry app in _sortedApps) RequestIcon(_items[app.Id], urgent: false);
+    private void RequestIcons()
+    {
+        foreach (string id in _layout.AllGroups.SelectMany(group => group.Tiles).Distinct(StringComparer.OrdinalIgnoreCase))
+            RequestIcon(GetItem(id), urgent: true);
+        foreach (AppEntry app in _sortedApps) RequestIcon(GetItem(app.Id), urgent: false);
     }
 
     /// <summary>
@@ -620,7 +632,7 @@ public sealed partial class MenuWindow : Window
 
     private void RemovePins(List<string> ids, string logText)
     {
-        if (_layoutUnavailable || _drag is not null || _renaming is not null) return;
+        if (_layoutUnavailable || _drag is not null || _pending is not null || _renaming is not null) return;
         if (!BackUpLayout("cleanup"))
         {
             Log.Write($"{logText} was skipped, because no backup of the layout could be made: {string.Join(", ", ids)}");
@@ -668,27 +680,51 @@ public sealed partial class MenuWindow : Window
     {
         if (!_items.TryGetValue(id, out AppItem? item))
         {
-            item = new AppItem(id, AppItem.NameFromId(id)) { IsMissing = _sortedApps.Count > 0 };
+            AppEntry? entry = _catalogSnapshot.FirstOrDefault(app => StartLayout.SameApp(app.Id, id));
+            item = new AppItem(id, entry?.Name ?? AppItem.NameFromId(id))
+            {
+                IsMissing = _catalogSnapshot.Count > 0 && entry is null && !IsOtherPin(id),
+            };
             _items[id] = item;
-            if (_sortedApps.Count > 0) RequestIcon(item, urgent: true);
         }
         return item;
     }
 
     private void RequestIcon(AppItem item, bool urgent)
     {
-        if (item.IconRequested) return;
-        item.IconRequested = true;
+        if (!item.IconLoad.TryBegin(DateTime.UtcNow)) return;
         string id = item.Id;
         _icons.Post(() =>
         {
-            IconPixels? pixels = AppCatalog.GetIcon(id, _iconPixels);
-            if (pixels is null) return;
-            TileColor? color = IconColors.Dominant(pixels);
+            IconPixels? pixels = null;
+            TileColor? color = null;
+            try
+            {
+                pixels = AppCatalog.GetIcon(id, _iconPixels);
+                if (pixels is not null) color = IconColors.Dominant(pixels);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Loading the icon for {id} failed: {ex.Message}");
+            }
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                item.Icon = ToBitmap(pixels);
-                if (color is { } c) SetTileColor(item, c);
+                bool loaded = false;
+                try
+                {
+                    if (pixels is null) return;
+                    item.Icon = ToBitmap(pixels);
+                    if (color is { } c) SetTileColor(item, c);
+                    loaded = true;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write($"Displaying the icon for {id} failed: {ex.Message}");
+                }
+                finally
+                {
+                    item.IconLoad.Complete(loaded, DateTime.UtcNow);
+                }
             });
         }, urgent);
     }
@@ -717,11 +753,11 @@ public sealed partial class MenuWindow : Window
     private void WireInput()
     {
         SearchBox.TextChanged += (_, _) => ApplySearch();
-        SearchBox.KeyDown += OnSearchKeyDown;
+        SearchBox.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnSearchKeyDown), handledEventsToo: true);
         AppList.ItemClick += (_, e) =>
         {
             if (_suppressTap) return;
-            if (e.ClickedItem is AppItem item) Launch(item, asAdministrator: false);
+            if (e.ClickedItem is AppItem item) Launch(item, asAdministrator: IsCtrlShiftDown());
             else if (e.ClickedItem is FolderItem folder) ToggleFolder(folder);
         };
         AppList.ContainerContentChanging += (_, e) =>
@@ -729,18 +765,37 @@ public sealed partial class MenuWindow : Window
             bool header = e.Item is HeaderItem;
             e.ItemContainer.IsHitTestVisible = !header;
             e.ItemContainer.IsTabStop = !header;
+            e.ItemContainer.IsEnabled = !header;
             // Apps of an open folder are indented under it; search results are not.
             bool inFolder = e.Item is AppItem app && _folderChildren.Contains(app) && ReferenceEquals(AppList.ItemsSource, _allRows);
             e.ItemContainer.Padding = new Thickness(inFolder ? 34 : 10, 0, 10, 0);
         };
-        AppList.KeyDown += (_, e) =>
+        // Handle Up before ListView changes selection: a bubbling handler sees index 0 when Up moved from
+        // the second result to the first and would incorrectly send focus straight back to the query.
+        AppList.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != VirtualKey.Enter) return;
+            if (e.Key != VirtualKey.Up || SearchBox.Text.Trim().Length == 0) return;
+            int previous = SearchResultNavigation.PreviousIndex(AppList.SelectedIndex, AppList.Items.Count);
+            if (previous < 0)
+            {
+                SearchBox.Focus(FocusState.Keyboard);
+            }
+            else
+            {
+                AppList.SelectedIndex = previous;
+                AppList.ScrollIntoView(AppList.SelectedItem);
+                if (AppList.ContainerFromIndex(previous) is ListViewItem container) container.Focus(FocusState.Keyboard);
+            }
+            e.Handled = true;
+        };
+        AppList.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (e.Handled || e.Key != VirtualKey.Enter) return;
             if (AppList.SelectedItem is AppItem item) Launch(item, asAdministrator: IsCtrlShiftDown());
             else if (AppList.SelectedItem is FolderItem folder) ToggleFolder(folder);
             else return;
             e.Handled = true;
-        };
+        }), handledEventsToo: true);
         AppList.RightTapped += OnAppListRightTapped;
         WireDragInput();
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
@@ -806,7 +861,10 @@ public sealed partial class MenuWindow : Window
                 int first = AppList.Items.ToList().FindIndex(row => row is AppItem or FolderItem);
                 if (first >= 0)
                 {
-                    AppList.SelectedIndex = Math.Max(first, AppList.SelectedIndex + (SearchBox.Text.Length > 0 ? 1 : 0));
+                    int selected = AppList.SelectedIndex;
+                    AppList.SelectedIndex = selected >= 0 && selected < AppList.Items.Count && AppList.Items[selected] is AppItem or FolderItem
+                        ? selected : first;
+                    AppList.ScrollIntoView(AppList.SelectedItem);
                     if (AppList.ContainerFromIndex(AppList.SelectedIndex) is ListViewItem container) container.Focus(FocusState.Keyboard);
                     else AppList.Focus(FocusState.Keyboard);
                 }
@@ -817,6 +875,13 @@ public sealed partial class MenuWindow : Window
 
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.F && IsKeyDown(VirtualKey.Control) && _renaming is null && _drag is null)
+        {
+            SearchBox.Focus(FocusState.Keyboard);
+            SearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
         if (e.Handled || e.Key != VirtualKey.Escape || _renaming is not null) return;
         if (_drag is not null)
         {
@@ -836,17 +901,21 @@ public sealed partial class MenuWindow : Window
         e.Handled = true;
     }
 
-    private static bool IsCtrlShiftDown() => (GetAsyncKeyState(VkControl) & 0x8000) != 0 && (GetAsyncKeyState(VkShift) & 0x8000) != 0;
+    // Use the state belonging to this queued UI event, rather than physical state that may already include a release.
+    private static bool IsKeyDown(VirtualKey key) =>
+        (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+
+    private static bool IsCtrlShiftDown() => IsKeyDown(VirtualKey.Control) && IsKeyDown(VirtualKey.Shift);
 
     private void OnAppListRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is not AppItem item) return;
-        MenuFlyout flyout = CreateAppFlyout(item, tileGroup: null, tileIndex: -1);
+        MenuFlyout flyout = CreateAppFlyout(item, tileGroup: null);
         flyout.ShowAt((FrameworkElement)e.OriginalSource, new FlyoutShowOptions { Position = e.GetPosition((UIElement)e.OriginalSource) });
         e.Handled = true;
     }
 
-    private MenuFlyout CreateAppFlyout(AppItem item, TileGroup? tileGroup, int tileIndex)
+    private MenuFlyout CreateAppFlyout(AppItem item, TileGroup? tileGroup)
     {
         var flyout = new MenuFlyout();
         flyout.Items.Add(MenuItem(Loc.Open, "", () => Launch(item, asAdministrator: false)));
@@ -866,9 +935,14 @@ public sealed partial class MenuWindow : Window
         {
             flyout.Items.Add(MenuItem(Loc.Unpin, "", () =>
             {
-                _layout.RemoveTile(tileGroup.Id, tileIndex);
+                int index = StartLayout.IndexOfApp(tileGroup.Tiles, item.Id);
+                _layout.RemoveTile(tileGroup.Id, item.Id);
                 SaveLayout();
                 RenderGroups();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_visible) FocusTile(tileGroup.Id, item.Id, index);
+                });
             }));
         }
         else
@@ -1039,7 +1113,12 @@ public sealed partial class MenuWindow : Window
         List<string> missing = MissingPins();
         if (missing.Count > 0)
         {
-            flyout.Items.Add(MenuItem($"{Loc.RemoveUninstalledTiles} ({missing.Count})", "", () => RemovePins(missing, "Removed the tiles of uninstalled apps on request")));
+            flyout.Items.Add(MenuItem($"{Loc.RemoveUninstalledTiles} ({missing.Count})", "", () =>
+            {
+                // The catalog may have refreshed since the flyout opened; keep apps that have returned meanwhile.
+                List<string> stillMissing = MissingPins().Intersect(missing, StringComparer.OrdinalIgnoreCase).ToList();
+                if (stillMissing.Count > 0) RemovePins(stillMissing, "Removed the tiles of uninstalled apps on request");
+            }));
         }
         if (_beforeCleanup is { } before)
         {

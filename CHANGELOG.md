@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6
+
+- Up from the second search result now focuses the first result; another Up returns to search. Navigation is handled before WinUI changes the selection. Regression tests also cover empty or stale selections, unpinning after sorting with matching pins in other groups, and valid layout names that must not trigger recovery.
+- Pinned tiles are accessible buttons with Tab/arrow navigation, Enter/Space activation, visible keyboard focus, and keyboard context menus (Shift+F10 or the Menu key). Keyboard focus is retained when tiles are redrawn.
+- Failed icon loads retry after a thirty-second backoff when the menu opens or its catalog refreshes; unchanged catalogs no longer suppress recovery. Successful icons remain cached and pending requests are not duplicated.
+- Pin names, tooltips, screen-reader descriptions and missing-app opacity stay current, including hidden shell entries imported after startup. Pinned files and links are no longer incorrectly marked missing just because they are absent from the app catalog.
+- Search and app-list arrow handlers also receive events handled by WinUI controls. Letter headers are skipped by keyboard navigation, and Ctrl+Shift activation consistently requests elevation.
+- Catalog cleanup and redraws leave a pending pointer press alone so starting a drag cannot lose its source element.
+- Search treats pasted tabs, line breaks and nonbreaking spaces as word separators. Ctrl+F selects the search query, and Up from the first result returns to the search box.
+- The tile area scrolls horizontally on narrow screens so the rightmost groups remain reachable.
+- Debug builds accept `--ui-test` to open a separate unelevated menu with temporary data and no global hooks, leaving the installed instance alone.
+- Pressing Down in the search box now focuses the selected result instead of skipping it or losing the selection when there is only one result, and scrolls that result into view.
+- Unpinning from a tile's context menu now identifies the app by its id, so a catalog cleanup while the menu is open cannot make the command remove a neighboring tile.
+- The command for removing tiles of uninstalled apps checks the current catalog again before removing anything, keeping apps that returned while the context menu was open.
+- Resizing the open menu after a layout change now updates the mouse hook's menu rectangle, so outside-click checks use its current size.
+- Layout recovery now recognizes non-text group names as damaged and preserves the original file before repairing them. Regression tests cover name recovery and unpinning after tiles move.
+
 ## 0.1.5
 
 - The release now includes THIRD-PARTY-NOTICES.txt with the license texts of the bundled third-party components.

@@ -40,7 +40,7 @@ public static class AppSorting
     /// </summary>
     public static List<AppEntry> Search(IReadOnlyList<AppEntry> sortedApps, string query)
     {
-        string[] words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (words.Length == 0) return [.. sortedApps];
         CompareInfo compare = CultureInfo.InvariantCulture.CompareInfo;
         const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;

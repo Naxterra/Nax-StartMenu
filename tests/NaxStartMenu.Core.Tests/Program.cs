@@ -149,6 +149,15 @@ var tests = new List<(string File, string Name, string Scenario, Action Body)>
 
 RegressionTests.AddTo(tests);
 
+tests.Add(("Program.cs", "search_treats_pasted_whitespace_as_word_separators", "Search accepts tabs, line breaks and nonbreaking spaces between query words, keeping the same ranking.", () =>
+{
+    var apps = AppSorting.Sort(new[] { "Visual Studio", "Visual Studio Code", "Other App" }.Select(n => new AppEntry(n, n)), CultureInfo.InvariantCulture);
+    string expected = string.Join(',', AppSorting.Search(apps, "visual studio").Select(a => a.Id));
+    foreach (string query in new[] { "visual\tstudio", "visual\r\nstudio", "visual\u00a0studio", "  visual  studio  " })
+        Assert(string.Join(',', AppSorting.Search(apps, query).Select(a => a.Id)) == expected, "Pasted whitespace must separate search words.");
+    Assert(AppSorting.Search(apps, "\t\r\n\u00a0").SequenceEqual(apps), "Whitespace-only searches must return all apps.");
+}));
+
 // --live: checks against this PC's shell and Start11 settings (not part of the default run).
 if (args.Contains("--live") || args.Contains("--catalog"))
 {

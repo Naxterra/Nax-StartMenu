@@ -68,6 +68,18 @@
                 <Setter Property="Padding" Value="10,0" />
                 <Setter Property="Margin" Value="0" />
             </Style>
+            <!-- Keep the existing tile artwork while exposing native button keyboard and automation actions. -->
+            <Style x:Key="TileButtonStyle" TargetType="Button">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter Content="{TemplateBinding Content}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </Grid.Resources>
 
         <Grid.ColumnDefinitions>
@@ -106,7 +118,8 @@
             x:Name="GroupScroll"
             Grid.Column="2"
             Background="Transparent"
-            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Auto"
             VerticalScrollBarVisibility="Auto">
             <StackPanel>
                 <!-- Shown while changes cannot be saved: no protected data folder, a locked layout file or a failed save. -->
@@ -116,7 +129,7 @@
                     Foreground="{ThemeResource SystemFillColorCautionBrush}"
                     TextWrapping="Wrap"
                     Visibility="Collapsed" />
-                <Grid x:Name="ColumnsHost" Margin="8,10,20,12" VerticalAlignment="Top" ColumnSpacing="24" />
+                <Grid x:Name="ColumnsHost" Margin="8,10,20,12" VerticalAlignment="Top" ColumnSpacing="24" XYFocusKeyboardNavigation="Enabled" />
             </StackPanel>
         </ScrollViewer>
 

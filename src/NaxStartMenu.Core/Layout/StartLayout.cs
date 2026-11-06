@@ -97,6 +97,12 @@ public sealed class StartLayout
         if (index >= 0 && index < group.Tiles.Count) group.Tiles.RemoveAt(index);
     }
 
+    /// <summary>Unpins this app from a group even if its position changed while its context menu was open.</summary>
+    public void RemoveTile(string groupId, string appId)
+    {
+        FindGroup(groupId)?.Tiles.RemoveAll(tile => SameApp(tile, appId));
+    }
+
     /// <summary>Removes every tile of the app, from all groups.</summary>
     public void Unpin(string appId)
     {
