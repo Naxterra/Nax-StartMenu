@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Resizing after moving a tile or group now reserves the actual window frame outside the content area. All groups fit without unnecessary scrollbars when the screen has enough space, including at fractional display scaling. Scrolling remains available on smaller screens.
+
 ## 0.1.6
 
 - Up from the second search result now focuses the first result; another Up returns to search. Navigation is handled before WinUI changes the selection. Regression tests also cover empty or stale selections, unpinning after sorting with matching pins in other groups, and valid layout names that must not trigger recovery.

@@ -260,9 +260,18 @@ public sealed partial class MenuWindow : Window
 
         Rect work = info.Work;
         int margin = (int)Math.Round(12 * scale);
-        int width = (int)Math.Round(MenuWidthDip() * scale);
-        int height = (int)Math.Round(Math.Min(Math.Max(MenuHeightDip, GroupsHeightDip()) * scale, work.Height - 2 * margin));
-        width = Math.Min(width, work.Width - 2 * margin);
+        // MoveAndResize takes the outer window size. Its border still consumes client space with the title bar hidden.
+        // Measure that border instead of AdjustWindowRectExForDpi, which would also reserve the hidden caption.
+        int frameWidth = 0, frameHeight = 0;
+        if (GetWindowRect(_hwnd, out Rect outer) && GetClientRect(_hwnd, out Rect client))
+        {
+            uint currentDpi = GetDpiForWindow(_hwnd);
+            double frameScale = currentDpi > 0 ? scale * 96 / currentDpi : 1;
+            frameWidth = (int)Math.Ceiling(Math.Max(0, outer.Width - client.Width) * frameScale);
+            frameHeight = (int)Math.Ceiling(Math.Max(0, outer.Height - client.Height) * frameScale);
+        }
+        (int width, int height) = MenuWindowSizing.FitClientArea(MenuWidthDip(), Math.Max(MenuHeightDip, GroupsHeightDip()),
+            scale, frameWidth, frameHeight, work.Width - 2 * margin, work.Height - 2 * margin);
 
         int x = SystemActions.IsTaskbarCentered() ? work.Left + (work.Width - width) / 2 : work.Left + margin;
         bool taskbarAtTop = work.Top > info.Monitor.Top;

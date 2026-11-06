@@ -39,11 +39,21 @@ public static class Program
     /// <summary>A debug-only UI instance with temporary data and no global hooks or installed-instance IPC.</summary>
     internal static bool IsUiTest { get; private set; }
 
+#if DEBUG
+    internal static string? UiSizeCheckOutput { get; private set; }
+#endif
+
     [STAThread]
     private static int Main(string[] args)
     {
 #if DEBUG
-        IsUiTest = args.Contains("--ui-test");
+        int sizeCheck = Array.IndexOf(args, "--ui-test-size-check");
+        if (sizeCheck >= 0)
+        {
+            if (sizeCheck + 1 >= args.Length) return 2;
+            UiSizeCheckOutput = Path.GetFullPath(args[sizeCheck + 1]);
+        }
+        IsUiTest = args.Contains("--ui-test") || UiSizeCheckOutput is not null;
         if (IsUiTest)
         {
             if (AppLauncher.IsElevated) return 5;

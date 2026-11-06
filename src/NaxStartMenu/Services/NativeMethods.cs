@@ -169,6 +169,9 @@ internal static class NativeMethods
     public static extern bool GetWindowRect(IntPtr window, out Rect rect);
 
     [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr window, out Rect rect);
+
+    [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr window);
 
     [DllImport("user32.dll")]

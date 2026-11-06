@@ -7,6 +7,26 @@ internal static class RegressionTests
 {
     public static void AddTo(List<(string File, string Name, string Scenario, Action Body)> tests)
     {
+        tests.Add(("RegressionTests.cs", "menu_resize_after_move_preserves_space_for_all_tiles", "The reported 1006-by-808 content fits inside the client area after a move instead of losing space to the hidden-title-bar window frame.", () =>
+        {
+            var size = MenuWindowSizing.FitClientArea(1006, 808, 1, 16, 8, 3416, 1368);
+            Check(size == (1022, 816), "The window must include its 16-by-8 frame outside the requested client area.");
+            Check(size.Width - 16 >= 1006 && size.Height - 8 >= 808, "All content must fit without either scrollbar.");
+        }));
+        tests.Add(("RegressionTests.cs", "menu_resize_grows_and_shrinks_without_accumulating_frame", "Moving tiles or groups into a taller column expands the menu, and moving them back restores its height without repeatedly adding the frame.", () =>
+        {
+            var shortSize = MenuWindowSizing.FitClientArea(1006, 740, 1, 16, 8, 3416, 1368);
+            var tallSize = MenuWindowSizing.FitClientArea(1006, 808, 1, 16, 8, 3416, 1368);
+            var restored = MenuWindowSizing.FitClientArea(1006, 740, 1, 16, 8, 3416, 1368);
+            Check(shortSize.Height == 748 && tallSize.Height == 816, "The menu must grow with the content.");
+            Check(restored == shortSize, "Repeated layout changes must not accumulate border space.");
+        }));
+        tests.Add(("RegressionTests.cs", "menu_resize_rounds_scaled_content_up_and_retains_small_screen_fallback", "Fractional display scaling never clips a pixel, and menus larger than the work area remain within the screen with scrolling available.", () =>
+        {
+            Check(MenuWindowSizing.FitClientArea(1006, 808, 1.25, 20, 10, 3000, 1500) == (1278, 1020), "125% scaling must round the content up before adding the measured frame.");
+            Check(MenuWindowSizing.FitClientArea(1006, 808, 1.5, 24, 12, 3000, 1500) == (1533, 1224), "150% scaling must preserve both content dimensions.");
+            Check(MenuWindowSizing.FitClientArea(1006, 808, 1, 16, 8, 976, 700) == (976, 700), "A genuinely small work area must still cap the outer window.");
+        }));
         tests.Add(("RegressionTests.cs", "search_up_visits_each_result_before_returning_to_query", "Up from a later search result visits every earlier match, including the first, before returning focus to the query.", () =>
         {
             int selected = 2;

@@ -53,6 +53,13 @@ public partial class App : Application
         _window = new MenuWindow();
         _window.ExitRequested += Shutdown;
 
+#if DEBUG
+        if (Program.UiSizeCheckOutput is { } output)
+        {
+            _window.CheckLayoutSize(output, Shutdown);
+            return;
+        }
+#endif
         if (Program.IsUiTest)
         {
             _window.Toggle(new TriggerEvent(TriggerSource.Command, null, Stopwatch.GetTimestamp()));
