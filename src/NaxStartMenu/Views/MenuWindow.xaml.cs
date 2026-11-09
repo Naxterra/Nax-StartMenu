@@ -823,7 +823,8 @@ public sealed partial class MenuWindow : Window
                 _folderChildren.Add(folder.Apps[i]);
                 _allRows.Insert(index + 1 + i, folder.Apps[i]);
             }
-            AppList.ScrollIntoView(folder.Apps[^1]);
+            // The folder was clicked in the viewport. Keep that anchor instead of starting a virtualized scroll
+            // to its last child while WinUI is still processing the insertions and the click.
         }
         else
         {

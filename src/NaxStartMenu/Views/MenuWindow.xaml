@@ -105,7 +105,12 @@
                 IsItemClickEnabled="True"
                 ItemContainerStyle="{StaticResource RowStyle}"
                 ItemTemplateSelector="{StaticResource RowSelector}"
-                SelectionMode="Single" />
+                SelectionMode="Single">
+                <!-- Expanding a folder must not animate/recycle every inserted row before the list settles. -->
+                <ListView.ItemContainerTransitions>
+                    <TransitionCollection />
+                </ListView.ItemContainerTransitions>
+            </ListView>
             <TextBlock
                 x:Name="NoResultsText"
                 Grid.Row="1"

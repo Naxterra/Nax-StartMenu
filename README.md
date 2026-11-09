@@ -41,6 +41,8 @@ For isolated UI checks, run a **Debug** build with `--ui-test`. It opens an unel
 
 The Debug-only `--ui-test-size-check <result.json> --ui-test-layout <path>` checks the real window and scroll extents before and after moving a tile and a group. It runs off-screen without activation or input and exits after writing its results. The fixture should contain at least two groups and fit on the primary monitor.
 
+The Debug-only `--ui-test-folder-check <result.json> --ui-test-layout <path>` expands and collapses the installed app-list folders and test folders with up to 256 entries in an off-screen window. It checks scroll anchoring, list contents, pinned-tile rendering and disabled row transitions, and records update/render timings without sending input or changing the installed instance.
+
 ## Data
 
 The installed (elevated) menu keeps its data in `%ProgramData%\NaxStartMenu\<user SID>`. That folder belongs to Administrators, and the user may only read it, so no normal-rights program can redirect the elevated menu's writes. If that folder cannot be secured (for example because another user created it first and keeps it open), the menu uses `UserData\<user SID>` inside its program folder, where normal users cannot create anything. A copy started without administrator rights (for example a development build) uses `%LOCALAPPDATA%\NaxStartMenu`. The elevated menu takes an existing layout over from there once, reading it only through a verified file handle so that a link swapped in at that moment is refused. An existing layout is never replaced by that old one. If the old file is locked at that moment, the menu says where it is.

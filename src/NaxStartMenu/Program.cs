@@ -41,6 +41,7 @@ public static class Program
 
 #if DEBUG
     internal static string? UiSizeCheckOutput { get; private set; }
+    internal static string? UiFolderCheckOutput { get; private set; }
 #endif
 
     [STAThread]
@@ -53,7 +54,13 @@ public static class Program
             if (sizeCheck + 1 >= args.Length) return 2;
             UiSizeCheckOutput = Path.GetFullPath(args[sizeCheck + 1]);
         }
-        IsUiTest = args.Contains("--ui-test") || UiSizeCheckOutput is not null;
+        int folderCheck = Array.IndexOf(args, "--ui-test-folder-check");
+        if (folderCheck >= 0)
+        {
+            if (folderCheck + 1 >= args.Length) return 2;
+            UiFolderCheckOutput = Path.GetFullPath(args[folderCheck + 1]);
+        }
+        IsUiTest = args.Contains("--ui-test") || UiSizeCheckOutput is not null || UiFolderCheckOutput is not null;
         if (IsUiTest)
         {
             if (AppLauncher.IsElevated) return 5;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Expanding an app-list folder keeps its current scroll position instead of jumping to the last inserted app while the list is updating. Row insertion animations are disabled so folder contents appear directly.
+- Added an off-screen WinUI regression check for folder expansion and collapse, scroll anchoring, pinned-tile rendering and folders with up to 256 entries.
+
 ## 0.1.7
 
 - Resizing after moving a tile or group now reserves the actual window frame outside the content area. All groups fit without unnecessary scrollbars when the screen has enough space, including at fractional display scaling. Scrolling remains available on smaller screens.

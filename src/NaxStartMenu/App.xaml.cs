@@ -54,6 +54,11 @@ public partial class App : Application
         _window.ExitRequested += Shutdown;
 
 #if DEBUG
+        if (Program.UiFolderCheckOutput is { } folderOutput)
+        {
+            _window.CheckFolderExpansion(folderOutput, Shutdown);
+            return;
+        }
         if (Program.UiSizeCheckOutput is { } output)
         {
             _window.CheckLayoutSize(output, Shutdown);
