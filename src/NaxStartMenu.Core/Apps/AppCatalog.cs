@@ -112,7 +112,7 @@ public static class AppCatalog
         }
     }
 
-    internal static string AppsFolderPath(string appId) => @"shell:AppsFolder\" + appId;
+    internal static string AppsFolderPath(string appId) => Path.IsPathFullyQualified(appId) ? appId : @"shell:AppsFolder\" + appId;
 
     internal static string? GetTarget(IShellItem item)
     {

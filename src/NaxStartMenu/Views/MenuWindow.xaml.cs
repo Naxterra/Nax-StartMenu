@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using NaxStartMenu.Core.Apps;
 using NaxStartMenu.Core.Input;
 using NaxStartMenu.Core.Layout;
+using NaxStartMenu.Integration;
 using NaxStartMenu.Services;
 using Windows.Graphics;
 using Windows.System;
@@ -312,6 +313,44 @@ public sealed partial class MenuWindow : Window
         _icons.Dispose();
         Activated -= OnActivated;
         Close();
+    }
+
+    internal Task<PinReply> HandleExternalPin(PinRequest request, CancellationToken cancellationToken, string? equivalentExecutable)
+    {
+        var result = new TaskCompletionSource<PinReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            if (cancellationToken.IsCancellationRequested) { result.TrySetCanceled(cancellationToken); return; }
+            try
+            {
+                if (request.Operation == "groups")
+                {
+                    result.SetResult(new(true, Groups: _layout.AllGroups.Select(group => new PinGroup(group.Id, group.Name)).ToList()));
+                    return;
+                }
+                if (_layoutUnavailable || _recoveringFromError || LayoutStore.StorageDisabled)
+                {
+                    result.SetResult(new(false, "The saved layout is unavailable. Reopen Nax-StartMenu and try again."));
+                    return;
+                }
+                TileGroup? target = _layout.AllGroups.FirstOrDefault(group => group.Id == request.GroupId);
+                if (target is null || request.AppId is null)
+                {
+                    result.SetResult(new(false, "The selected group no longer exists."));
+                    return;
+                }
+                PinReply reply = ExternalPinning.Apply(_layout, _store, request.AppId, target.Id, equivalentExecutable);
+                _saveError = reply.Error;
+                UpdateStorageNotice();
+                if (!reply.Success) { result.SetResult(reply); return; }
+                RenderGroups();
+                RequestIcon(GetItem(request.AppId), urgent: true);
+                RefreshCatalog();
+                result.SetResult(new(true));
+            }
+            catch (Exception ex) { result.TrySetResult(new(false, ex.Message)); }
+        })) result.SetResult(new(false, "Nax-StartMenu is shutting down."));
+        return result.Task;
     }
 
     // ---------------------------------------------------------------- layout persistence

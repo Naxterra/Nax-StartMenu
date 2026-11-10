@@ -79,7 +79,7 @@ public sealed class AppItem(string id, string name) : INotifyPropertyChanged
     public static string NameFromId(string id)
     {
         string tail = id.Contains('\\') ? id[(id.LastIndexOf('\\') + 1)..] : id;
-        if (tail.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) tail = tail[..^4];
+        if (new[] { ".exe", ".lnk", ".url" }.Any(extension => tail.EndsWith(extension, StringComparison.OrdinalIgnoreCase))) tail = tail[..^4];
         int bang = tail.IndexOf('!');
         if (bang > 0) tail = tail[..bang];
         int underscore = tail.IndexOf('_');

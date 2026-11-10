@@ -148,6 +148,7 @@ var tests = new List<(string File, string Name, string Scenario, Action Body)>
 };
 
 RegressionTests.AddTo(tests);
+ExternalPinTests.AddTo(tests);
 
 tests.Add(("Program.cs", "search_treats_pasted_whitespace_as_word_separators", "Search accepts tabs, line breaks and nonbreaking spaces between query words, keeping the same ranking.", () =>
 {

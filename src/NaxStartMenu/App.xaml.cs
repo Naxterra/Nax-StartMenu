@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml;
 using NaxStartMenu.Core.Layout;
 using NaxStartMenu.Services;
 using NaxStartMenu.Views;
+using NaxStartMenu.Integration;
+using NaxStartMenu.Core.Apps;
 
 namespace NaxStartMenu;
 
@@ -15,6 +17,7 @@ public partial class App : Application
     private EventWaitHandle? _showEvent;
     private EventWaitHandle? _exitEvent;
     private EventWaitHandle? _readyEvent;
+    private StartMenuPinServer? _pinServer;
 
     public App(bool showOnStart)
     {
@@ -76,6 +79,21 @@ public partial class App : Application
         _trigger.OutsideClick += point => dispatcher.TryEnqueue(DispatcherQueuePriority.High, () => _window.OnOutsideClick(point));
         _window.BoundsChanged += _trigger.SetMenuBounds;
 
+        try
+        {
+            _pinServer = new StartMenuPinServer((request, cancellationToken) =>
+            {
+                if (request.Operation == "pin" && !RegisteredPin.IsValid(request.AppId))
+                    return Task.FromResult(new PinReply(false, "The registered shortcut is missing or invalid."));
+                string? equivalent = request.Operation == "pin" ? RegisteredPin.EquivalentExecutable(request.AppId!) : null;
+                return _window.HandleExternalPin(request, cancellationToken, equivalent);
+            }, error => Log.Write("Pin request failed: " + error.Message));
+        }
+        catch (Exception ex)
+        {
+            Log.Write("External pinning is unavailable: " + ex.Message);
+        }
+
         _showEvent = Program.CreateSharedEvent(Program.ShowEventName);
         _exitEvent = Program.CreateSharedEvent(Program.ExitEventName);
         var listener = new Thread(() =>
@@ -109,6 +127,8 @@ public partial class App : Application
     private void Shutdown()
     {
         _readyEvent?.Reset();
+        _pinServer?.Dispose();
+        _pinServer = null;
         _trigger?.Dispose();
         _trigger = null;
         _window?.Shutdown();
