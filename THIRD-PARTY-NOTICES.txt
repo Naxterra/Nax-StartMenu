@@ -1,6 +1,6 @@
 THIRD-PARTY NOTICES FOR NAX-STARTMENU
 
-Nax-StartMenu itself is licensed under the Nax Source-Available License 1.0 (see LICENSE). The installed program folder also contains the third-party components listed below. Each component remains under its own license, whose text is reproduced in this file together with the copyright notices that its authors ask to be kept with their software.
+Nax-StartMenu itself is licensed under the Nax Source-Available License 1.1 (see LICENSE). The installed program folder also contains the third-party components listed below. Each component remains under its own license, whose text is reproduced in this file together with the copyright notices that its authors ask to be kept with their software.
 
 The list was derived from the files that the release build actually places in the program folder, by matching each file to the NuGet package or runtime pack that supplied it. Tools that are only used to build the program (compilers, the Windows SDK build tools, the installer builder and the test runner) are not part of the installed program and are not listed. The .NET runtime is not listed as a separate component because the main program is framework-dependent and uses the .NET runtime installed on the PC. The small native start program Nax-StartMenu-Launcher.exe is compiled ahead of time and does contain parts of the .NET runtime, which are listed as component 6.
 
